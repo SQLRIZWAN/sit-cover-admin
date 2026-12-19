@@ -9,6 +9,7 @@
   var editingId = null;
   var mediaItems = [];
   var mediaLoading = false;
+  var saving = false;
   var replaceIndex = null;
   var MAX_MEDIA = 6;
   var MAX_MEDIA_BYTES = 7000000;
@@ -76,9 +77,11 @@
 
   function cardHTML(p) {
     var m = App.firstMedia(p);
-    var thumb = p.thumb || (m ? App.mediaThumb(m, 500) : '');
+    var thumb = App.safeImgUrl(p.thumb) || (m ? App.mediaThumb(m, 500) : '');
     var isVideo = p.videoFirst === true || (m && m.type === 'video');
-    var out = p.inStock === false;
+    // inStock = sirf visibility. stockQty 0 = dikhega magar out of stock.
+    var hidden = p.inStock === false;
+    var qtyOut = typeof p.stockQty === 'number' && p.stockQty <= 0;
     var d = App.discountOf ? App.discountOf(p) : null;
     var mediaCount = p.mediaCount != null ? p.mediaCount : ((p.media || []).length);
 
@@ -95,13 +98,14 @@
           : App.fmtKD(p.price)) + '</div>' +
         '<div class="pc-meta">' +
           '<span class="badge cat">' + App.esc(catName(p.categoryId)) + '</span>' +
-          '<span class="badge ' + (out ? 'out' : 'stock') + '">' + (out ? 'Out of stock' : 'In stock') + '</span>' +
+          '<span class="badge ' + (hidden || qtyOut ? 'out' : 'stock') + '">' +
+            (hidden ? 'Hidden' : (qtyOut ? 'Out of stock' : 'In stock')) + '</span>' +
           (p.stockQty != null ? '<span class="badge cat">Qty ' + App.esc(String(p.stockQty)) + '</span>' : '') +
-          (mediaCount ? '<span class="badge cat">🖼 ' + mediaCount + '</span>' : '') +
+          (mediaCount ? '<span class="badge cat">🖼 ' + App.esc(String(Number(mediaCount) || 0)) + '</span>' : '') +
         '</div>' +
         '<div class="pc-meta" style="margin-top:4px">' +
-          '<label class="switch"><input type="checkbox" class="pc-stock"' + (out ? '' : ' checked') + '><i></i></label>' +
-          '<small style="font-size:11.5px;color:#6b7280">Stock visible on site</small>' +
+          '<label class="switch"><input type="checkbox" class="pc-stock"' + (hidden ? '' : ' checked') + '><i></i></label>' +
+          '<small style="font-size:11.5px;color:#6b7280">Website par dikhao</small>' +
         '</div>' +
         '<div class="pc-act">' +
           '<button class="btn btn-ghost btn-sm pc-edit">✏️ Edit</button>' +
@@ -238,16 +242,28 @@
   function closeModal() {
     el('mMask').classList.remove('on');
     el('pModal').classList.remove('on');
+    // Save chalte hue modal band ho jaye to editingId/media saaf mat karo —
+    // warna finishSave edit ki jagah naya (duplicate) product bana deta tha.
+    if (saving) return;
     editingId = null;
     mediaItems = [];
+    mediaLoading = false;
     replaceIndex = null;
   }
 
   function updateStockTxt() {
     var on = el('pfStock').checked;
     var t = el('pfStockTxt');
-    t.textContent = on ? 'In stock (visible on website)' : 'Out of stock (badge shows on website)';
+    t.textContent = on
+      ? 'Website par dikhao — ON (product website par dikhega)'
+      : 'Website par dikhao — OFF (product website se hidden rahega)';
     t.style.color = on ? '#16a34a' : '#dc2626';
+    var field = el('pfStock').closest('.field');
+    var lab = field ? field.querySelector('label') : null;
+    if (lab) lab.textContent = 'Website par dikhao';
+    var qty = el('pfQty');
+    var tip = qty && qty.parentNode ? qty.parentNode.querySelector('.tip') : null;
+    if (tip) tip.textContent = 'Stock quantity alag hai: 0 ho to product website par dikhega magar Out of Stock badge ke saath aur Add band rahega. Khaali chhodo to unlimited.';
   }
 
   function renderMedia() {
@@ -419,6 +435,12 @@
   }
 
   function save() {
+    if (saving) { App.toast('Pehla save abhi chal raha hai — ek second ruko', 'err'); return; }
+    if (mediaLoading) {
+      App.toast('Product ki photos/videos abhi load ho rahi hain — load hone ke baad Save karo, warna media delete ho jayega', 'err');
+      return;
+    }
+    var saveId = editingId;
     var name = el('pfName').value.trim();
     var price = parseFloat(el('pfPrice').value);
     var cat = el('pfCat').value;
@@ -427,9 +449,8 @@
     if (!isFinite(price) || price < 0) { App.toast('Enter a valid price in KD', 'err'); el('pfPrice').focus(); return; }
     if (!cat || cat === '__new') { App.toast('Select a category — or finish creating the new one below the list', 'err'); el('pfCat').focus(); return; }
 
-    // Stock quantity is optional: empty means "unlimited". 0 is legal but it
-    // means the item cannot be sold, so the In-stock switch is switched off
-    // with it instead of showing a contradictory pair of values.
+    // Stock quantity is optional: empty means "unlimited". 0 means visible
+    // but out of stock — it does NOT touch the visibility switch (inStock).
     var pfw = el('pfWas');
     var rawWas = String(pfw && pfw.value != null ? pfw.value : '').trim();
     var wasPrice = null;
@@ -437,7 +458,7 @@
       var nw = Number(rawWas);
       if (!isFinite(nw) || nw < 0) { App.toast('Original price must be 0 or more', 'err'); if (pfw) pfw.focus(); return; }
       if (nw > 0 && nw < price) { App.toast('Original price must be HIGHER than the sale price', 'err'); if (pfw) pfw.focus(); return; }
-      if (nw > 0 && nw === price) { wasPrice = null; }
+      if (nw === 0 || nw === price) { wasPrice = null; }
       else { wasPrice = Math.round(nw * 1000) / 1000; }
     }
 
@@ -450,11 +471,8 @@
       stockQty = Math.floor(nq);
     }
     var inStockOn = el('pfStock').checked;
-    if (stockQty === 0 && inStockOn) {
-      inStockOn = false;
-      el('pfStock').checked = false;
-      updateStockTxt();
-    }
+    var desc = el('pfDesc').value.trim();
+    var orderVal = parseInt(el('pfOrder').value, 10) || 0;
 
 
     var stillUploading = mediaItems.some(function (it) { return it && it.uploading; });
@@ -502,8 +520,9 @@
     }
 
     var btn = el('mSave');
+    saving = true;
     btn.disabled = true;
-      btn.textContent = 'Submitting…';
+    btn.textContent = 'Submitting…';
 
     var thumbP = '';
     var miniP = '';
@@ -519,10 +538,10 @@
         price: Math.round(price * 1000) / 1000,
         wasPrice: wasPrice,
         categoryId: cat,
-        description: el('pfDesc').value.trim(),
+        description: desc,
         inStock: inStockOn,
         stockQty: stockQty,
-        order: parseInt(el('pfOrder').value, 10) || 0,
+        order: orderVal,
         mediaCount: items.length,
         thumb: thumb || '',
         mini: mini || thumb || '',
@@ -530,12 +549,12 @@
         updatedAt: firebase.database.ServerValue.TIMESTAMP
       };
 
-      var key = editingId;
+      var key = saveId;
       if (!key) {
         key = App.DB.ref('products').push().key;
         data.createdAt = firebase.database.ServerValue.TIMESTAMP;
       } else {
-        data.createdAt = (App.state.products[editingId] || {}).createdAt || firebase.database.ServerValue.TIMESTAMP;
+        data.createdAt = ((App.state.products || {})[saveId] || {}).createdAt || firebase.database.ServerValue.TIMESTAMP;
       }
 
       var upd = {};
@@ -556,14 +575,16 @@
       };
 
       var done = function () {
+        saving = false;
         btn.disabled = false;
         btn.textContent = '✅ Submit Product';
-        var wasEdit = !!editingId;
-        closeModal();
+        var wasEdit = !!saveId;
+        if (editingId === saveId) closeModal();
         if (App.logAction) App.logAction(wasEdit ? 'product-edit' : 'product-add', name);
         App.toast('Product saved — live on website ✓', 'ok');
       };
       var failed = function (e) {
+        saving = false;
         btn.disabled = false;
         btn.textContent = '✅ Submit Product';
         App.toast('Save failed: ' + (e && e.message ? e.message : ''), 'err');
