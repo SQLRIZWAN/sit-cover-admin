@@ -115,7 +115,7 @@
   function waNum(phone) {
     var n = String(phone || '').replace(/[^0-9]/g, '');
     if (!n) return '';
-    if (n[0] === '0') n = '965' + n.slice(1);
+    if (n.length === 8) n = '965' + n; else if (n[0] === '0') n = '965' + n.slice(1);
     return n;
   }
 
@@ -217,7 +217,8 @@
               ? '<div class="oc-shot" data-shot="' + App.esc(o.id) + '" title="Payment screenshot">' +
                   (shot ? '<img src="' + App.esc(shot) + '" alt="payment screenshot">' : '<span>📸</span>') +
                 '</div>'
-              : '') +
+              : (paymentStatusOf(o) !== 'paid'
+                ? '<div class="pay-acts"><button type="button" class="btn btn-pri btn-sm" data-payact="paid">✅ COD Cash Mila — Paid</button></div>' : '')) +
             '<button class="btn btn-ghost btn-sm oc-open">View ▸</button>' +
           '</div>' +
         '</div>' +
@@ -355,7 +356,7 @@
     try { shopWaText = App.buildWaMessage(o, cfg); } catch (e) {}
     var shopLink = App.waLink(cfg.whatsappNumber || cfg.ownerPhone, shopWaText);
     var custNum = String(cust.phone || '').replace(/[^0-9]/g, '');
-    if (custNum && custNum[0] === '0') custNum = '965' + custNum.slice(1);
+    if (custNum && custNum.length === 8) custNum = '965' + custNum; else if (custNum && custNum[0] === '0') custNum = '965' + custNum.slice(1);
     var custLink = custNum ? 'https://wa.me/' + custNum : null;
 
     el('omFoot').innerHTML =
@@ -479,7 +480,7 @@
     };
     if (st === 'confirmed') patch.confirmedAt = firebase.database.ServerValue.TIMESTAMP;
     if (st === 'shipped') patch.shippedAt = firebase.database.ServerValue.TIMESTAMP;
-    if (st === 'delivered') patch.deliveredAt = firebase.database.ServerValue.TIMESTAMP;
+    if (st === 'delivered') { patch.deliveredAt = firebase.database.ServerValue.TIMESTAMP; var _o=findOrder(id); if (_o && _o.paymentMethod !== 'wamd') { patch.paymentStatus='paid'; patch.paymentVerifiedAt=firebase.database.ServerValue.TIMESTAMP; } }
     if (st === 'new') {
       patch.confirmedAt = null;
       patch.shippedAt = null;
