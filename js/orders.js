@@ -268,6 +268,7 @@
 
     var mapUrl = App.safeMapUrl(cust.lat, cust.lng);
 
+    var transfer = o.paymentTransferId ? '<div class="field"><label>WAMD Transfer ID</label><div class="val"><b>' + App.esc(o.paymentTransferId) + '</b></div></div>' : '';
     var shot = o.paymentScreenshot
       ? '<div class="field"><label>Payment screenshot</label><div id="shotBox"><div class="empty-box" style="padding:14px"><b>Loading screenshot…</b></div></div></div>'
       : '<div class="field"><label>Payment screenshot</label><div class="val muted-v">Not uploaded — ' +
@@ -341,7 +342,7 @@
           '<span class="badge ' + App.esc(st) + '">' + App.esc(STATUS_LABEL[st] || st) + '</span></div></div>' +
         '<div class="field"><label>WhatsApp hand-off</label><div class="val">' +
           (o.whatsappSent ? '🟢 Sent to shop chat' : '⚪ Not sent yet') + '</div></div>' +
-      '</div>' + plan + shot;
+      '</div>' + plan + transfer + shot;
 
     $$('#omBody [data-payact]').forEach(function (b) {
       b.addEventListener('click', function () { setPaymentStatus(openId, b.getAttribute('data-payact')); });
