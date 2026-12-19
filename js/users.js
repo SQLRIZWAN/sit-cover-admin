@@ -36,7 +36,7 @@
   function waFor(phone) {
     var n = String(phone || '').replace(/[^0-9]/g, '');
     if (!n) return null;
-    if (n[0] === '0') n = '965' + n.slice(1);
+    if (n.length === 8) n = '965' + n; else if (n[0] === '0') n = '965' + n.slice(1);
     return App.waLink ? App.waLink(n, '') : 'https://wa.me/' + n;
   }
 
