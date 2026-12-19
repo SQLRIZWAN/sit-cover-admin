@@ -15,9 +15,12 @@
     return (s.charAt(0) || '?').toUpperCase();
   }
 
+  function photoOf(u) { return App.safeImgUrl(u && u.photo); }
+
   function avatarHTML(u) {
-    if (u.photo) {
-      return '<img src="' + esc(u.photo) + '" alt="" referrerpolicy="no-referrer" data-fb="' + esc(initial(u)) + '">';
+    var photo = photoOf(u);
+    if (photo) {
+      return '<img src="' + esc(photo) + '" alt="" referrerpolicy="no-referrer" data-fb="' + esc(initial(u)) + '">';
     }
     return '<span class="uc-ph">' + esc(initial(u)) + '</span>';
   }
@@ -49,8 +52,8 @@
 
     return '<div class="ucard ucard-mini" data-uid="' + esc(u.uid || '') + '" data-email="' + esc(u.email || '') + '">' +
       '<div class="uc-av">' +
-        (u.photo
-          ? '<button type="button" class="uc-dp" data-dp="' + esc(u.photo) +
+        (photoOf(u)
+          ? '<button type="button" class="uc-dp" data-dp="' + esc(photoOf(u)) +
             '" data-dpname="' + esc(u.name || u.email || 'User') + '" title="View full photo">' +
             avatarHTML(u) + '</button>'
           : avatarHTML(u)) +
@@ -72,7 +75,7 @@
 
   function render() {
     var total = users.length;
-    var withPhoto = users.filter(function (u) { return !!u.photo; }).length;
+    var withPhoto = users.filter(function (u) { return !!photoOf(u); }).length;
     var withPhone = users.filter(function (u) { return !!u.phone; }).length;
     var week = Date.now() - 7 * 864e5;
     var new7 = users.filter(function (u) { return (u.lastLoginAt || 0) >= week; }).length;
@@ -182,13 +185,18 @@
         (u.email ? '<a class="btn btn-ghost btn-sm" href="mailto:' + esc(u.email) + '">Email</a>' : '') +
         (u.phone ? '<a class="btn btn-ghost btn-sm" href="tel:' + esc(String(u.phone).replace(/[^\d+]/g, '')) + '">Call</a>' : '') +
         (wa ? '<a class="btn btn-ghost btn-sm" href="' + esc(wa) + '" target="_blank" rel="noopener">💬 WhatsApp</a>' : '') +
-        (u.photo ? '<button type="button" class="btn btn-ghost btn-sm" id="uDetailDp">View full photo</button>' : '') +
+        (photoOf(u) ? '<button type="button" class="btn btn-ghost btn-sm" id="uDetailDp">View full photo</button>' : '') +
       '</div>' +
       '<div class="udetail-stats" id="uDetailStats"><div class="udetail-loading">Loading purchase history…</div></div>' +
     '</div>';
     back.innerHTML = html;
     back.hidden = false;
-    var close = function () { back.hidden = true; back.innerHTML = ''; };
+    back.style.display = '';
+    var close = function () {
+      back.hidden = true;
+      back.style.display = 'none';
+      back.innerHTML = '';
+    };
     var x = document.getElementById('uDetailX');
     if (x) x.addEventListener('click', close);
     back.onclick = function (e) { if (e.target === back) close(); };
@@ -196,7 +204,7 @@
       if (e.key === 'Escape') { close(); document.removeEventListener('keydown', onEsc); }
     });
     var dp = document.getElementById('uDetailDp');
-    if (dp) dp.addEventListener('click', function () { App.viewImage(u.photo, u.name || u.email || 'User'); });
+    if (dp) dp.addEventListener('click', function () { App.viewImage(photoOf(u), u.name || u.email || 'User'); });
     var f = document.getElementById('uDetailX');
     if (f) f.focus();
 
@@ -230,7 +238,7 @@
         if (st === 'delivered') delivered++;
         else if (st !== 'cancelled') active++;
         (o.items || []).forEach(function (it) {
-          var key = String(it.id || it.name || '');
+          var key = String(it.productId || it.id || it.name || '');
           if (!key) return;
           if (!prodMap[key]) prodMap[key] = { name: it.name || key, qty: 0, spent: 0 };
           prodMap[key].qty += Number(it.qty) || 1;
@@ -278,7 +286,7 @@
       html += '<div class="ustat-sec"><h4>Saved basket (in their cart now)</h4>';
       if (!basket.length) html += '<div class="ustat-empty">Basket is empty.</div>';
       else html += basket.map(function (it) {
-        return '<div class="ustat-row"><span>' + esc(it.name || it.id || 'Item') + '</span>' +
+        return '<div class="ustat-row"><span>' + esc(it.name || it.productId || it.id || 'Item') + '</span>' +
           '<b>×' + (Number(it.qty) || 1) + ' · ' + App.fmtKD((Number(it.price) || 0) * (Number(it.qty) || 1)) + '</b></div>';
       }).join('');
       html += '</div>';
