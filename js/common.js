@@ -698,7 +698,7 @@
 
     bindImgFallback();
     markActive();
-    pageTitle(navTitle());
+    if (side) pageTitle(navTitle());
     paintNavBadges();
 
     var mm = $('#mMenu');
@@ -742,6 +742,31 @@
     return /\/login(\.html)?\/?$/.test(location.pathname);
   }
 
+  // Redirect loop guard: purana cached JS ya session ki gadbad page ko
+  // login <-> dashboard ghuma sakti hai (loading loop). 15 second mein
+  // 4 se zyada auth redirect ho jayen to ruk jao aur saaf error dikhao,
+  // taake page hamesha ke liye loading par na atke.
+  function safeRedirect(url) {
+    try {
+      var now = Date.now();
+      var rec = JSON.parse(sessionStorage.getItem('admRedirects') || 'null') || { n: 0, t: now };
+      if (now - rec.t > 15000) rec = { n: 0, t: now };
+      rec.n += 1;
+      sessionStorage.setItem('admRedirects', JSON.stringify(rec));
+      if (rec.n > 4) {
+        var pre = $('#preloader');
+        if (pre) pre.classList.add('off');
+        showBootErr('Page baar baar redirect ho raha tha, is liye rok diya gaya hai. ' +
+          'Browser cache clear karke ya dusre browser mein kholo, phir login karo.', true);
+        return;
+      }
+    } catch (e) {}
+    location.replace(url);
+  }
+  function clearRedirectGuard() {
+    try { sessionStorage.removeItem('admRedirects'); } catch (e) {}
+  }
+
   function connectDB() {
     var DB = firebase.database();
     App.DB = DB;
@@ -774,6 +799,39 @@
       if (pre) pre.classList.add('off');
     }
 
+    function withTimeout(promise, ms) {
+      return Promise.race([
+        promise,
+        new Promise(function (_, reject) {
+          setTimeout(function () { reject(new Error('timeout')); }, ms);
+        })
+      ]);
+    }
+
+    function claimDenied() {
+      accessDenied = true;
+      App.user = null;
+      clearRedirectGuard();
+      if (onLogin()) {
+        // Login page par full-screen overlay form ko band kar deta tha.
+        // Yahan sirf error dikhao, sahi account se dobara login ho sakay.
+        var lg = document.getElementById('lgErr');
+        if (lg) {
+          lg.textContent = 'Is account par admin permission (admin claim) nahi hai. Sahi admin account se login karo.';
+          lg.classList.add('on');
+        } else {
+          showBootErr('Is account par admin permission (admin claim) nahi hai.', false);
+        }
+        var pre = $('#preloader');
+        if (pre) pre.classList.add('off');
+        var btn = document.getElementById('lgBtn');
+        if (btn) { btn.disabled = false; btn.textContent = 'Log in'; }
+      } else {
+        showAccessDenied();
+      }
+      App.AUTH.signOut().catch(function () {});
+    }
+
     App.AUTH.onAuthStateChanged(function (user) {
       if (user) {
         if (claimCheckingUid === user.uid && App.user) return;
@@ -781,19 +839,18 @@
         // Admin pehchan sirf custom claim hai: admin === true. Claim na ho
         // to data listeners lagte hi nahi, access denied dikhta hai aur
         // signOut ho jata hai. Force-refresh taake console mein naya set
-        // kiya gaya claim agli login par foran mile.
-        var tokenP = user.getIdTokenResult(true).catch(function () {
-          return user.getIdTokenResult();
-        });
+        // kiya gaya claim agli login par foran mile — lekin refresh hang
+        // ho jaye to cached token se check karo, warna page loading par
+        // atka rehta tha. Network fail par signOut mat karo: session
+        // todne se login loop banta hai, sirf retry error dikhao.
         var checkingUid = user.uid;
-        tokenP.then(function (res) {
+        withTimeout(user.getIdTokenResult(true), 6000).catch(function () {
+          return withTimeout(user.getIdTokenResult(), 4000);
+        }).then(function (res) {
           // Session badal gaya ho to purana token result ignore karo.
           if (!App.AUTH.currentUser || App.AUTH.currentUser.uid !== checkingUid) return;
           var claims = (res && res.claims) || {};
-          if (claims.admin !== true) {
-            showAccessDenied();
-            return App.AUTH.signOut().catch(function () {});
-          }
+          if (claims.admin !== true) { claimDenied(); return; }
           accessDenied = false;
           App.user = user;
           var em = $('#admEmail');
@@ -811,15 +868,21 @@
             }
           } catch (e) {}
           fire('auth', user);
-          if (onLogin()) location.replace('index.html');
-        }).catch(function () {
-          showAccessDenied();
-          App.AUTH.signOut().catch(function () {});
+          if (onLogin()) safeRedirect('index.html');
+          else clearRedirectGuard();
+        }).catch(function (err) {
+          console.warn('admin claim check failed', err);
+          claimCheckingUid = null;
+          var pre = $('#preloader');
+          if (pre) pre.classList.add('off');
+          showBootErr('Admin permission check nahi ho saka — internet slow ya band lagta hai. ' +
+            'Session band nahi kiya gaya, Retry dabao.', true);
         });
       } else {
         App.user = null;
         claimCheckingUid = null;
-        if (!onLogin() && !accessDenied) location.replace('login.html');
+        if (onLogin()) clearRedirectGuard();
+        else if (!accessDenied) safeRedirect('login.html');
       }
     });
 
@@ -874,7 +937,7 @@
       });
       navData.newOrders = ts;
       paintNavBadges();
-    });
+    }, function (e) { console.warn('orders badge', e); });
 
     // Registered website users (Google sign-ins) — badge counts sign-ins that
     // happened after the last time the Users page was opened.
@@ -886,7 +949,7 @@
       });
       navData.users = ts;
       paintNavBadges();
-    });
+    }, function (e) { console.warn('users badge', e); });
   }
 
   var FB_BASES = [
@@ -900,7 +963,18 @@
     var i = 0;
     (function next() {
       if (i >= FB_BASES.length) { cb(new Error('all CDNs failed: ' + file)); return; }
+      var done = false;
+      // CDN jawab hi na de (hang) to 7 second baad agla CDN try karo,
+      // warna login page hamesha "connecting" par atka rehta tha.
+      var timer = setTimeout(function () {
+        if (done) return;
+        done = true;
+        next();
+      }, 7000);
       App.loadScript(FB_BASES[i++] + '/' + file, function (err) {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
         if (err) next(); else cb(null);
       });
     })();

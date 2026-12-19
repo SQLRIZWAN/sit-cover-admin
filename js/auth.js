@@ -65,9 +65,9 @@
       });
     });
 
-    App.onAuth(function (user) {
-      if (user) location.replace('index.html');
-    });
+    // Redirect common.js karta hai, admin claim check ke baad aur loop
+    // guard ke saath. Yahan se seedha redirect claim fail wale account ko
+    // bhi dashboard bhej kar wapas ghumata tha.
 
     var t0 = Date.now();
     function hidePre() {

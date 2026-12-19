@@ -55,8 +55,21 @@
     if (el) el.textContent = active;
   }
 
+  var started = false;
   App.onAuth(function (user) {
+    if (started) return;
+    started = true;
     var DB = App.DB;
+    var errShown = false;
+    function onErr(name) {
+      return function (e) {
+        console.warn(name, e);
+        if (!errShown) {
+          errShown = true;
+          App.toast('Dashboard data load nahi hua — permission ya internet check karo.', 'err');
+        }
+      };
+    }
 
     try {
       document.getElementById('dashDate').textContent = new Date().toLocaleDateString('en-GB', {
@@ -68,29 +81,29 @@
       var v = s.val() || {};
       document.getElementById('stSales').textContent = num(v.orders);
       document.getElementById('stRevenue').textContent = App.fmtKD(v.revenue);
-    });
+    }, onErr('stats/allTime'));
 
     DB.ref('stats/daily/' + App.todayKey()).on('value', function (s) {
       var v = s.val() || {};
       document.getElementById('stToday').textContent = num(v.orders);
       document.getElementById('stTodayRev').textContent = App.fmtKD(v.revenue) + ' revenue today';
-    });
+    }, onErr('stats/daily'));
 
     DB.ref('stats/customers').on('value', function (s) {
       document.getElementById('stUsers').textContent = s.numChildren();
-    });
+    }, onErr('stats/customers'));
 
     DB.ref('stats/users').on('value', function (s) {
       var m = document.getElementById('stMembers');
       if (m) m.textContent = s.numChildren();
-    });
+    }, onErr('stats/users'));
 
     DB.ref('stats/visitors').on('value', function (s) {
       visitorSnap = {};
       s.forEach(function (ch) { visitorSnap[ch.key] = ch.val(); });
       document.getElementById('stVisitors').textContent = s.numChildren();
       updateActive();
-    });
+    }, onErr('stats/visitors'));
     setInterval(updateActive, 20000);
 
     DB.ref('orders').orderByChild('status').equalTo('new').on('value', function (s) {
@@ -103,7 +116,7 @@
         return;
       }
       box.innerHTML = listHTML(arr.map(function (o) { return orderCard(o, false); }).join(''));
-    });
+    }, onErr('orders/new'));
 
     DB.ref('orders').orderByChild('createdAt').limitToLast(15).on('value', function (s) {
       var box = document.getElementById('recentOrders');
@@ -114,7 +127,7 @@
         return;
       }
       box.innerHTML = listHTML(arr.map(function (o) { return orderCard(o, true); }).join(''));
-    });
+    }, onErr('orders/recent'));
 
     // Show whether visitor counting is on or off right on the dashboard card,
     // with a shortcut to the Settings → Analytics toggle.
