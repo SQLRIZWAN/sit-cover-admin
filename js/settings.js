@@ -165,7 +165,7 @@
     el('sLng').value = cfg.shopLng != null ? cfg.shopLng : '';
 
     var seo = cfg.seo || {};
-    el('sSeoBase').value = seo.baseUrl || 'https://fixandfit.store';
+    el('sSeoBase').value = seo.baseUrl || 'https://shop.fixfit.store';
     el('sSeoSuffix').value = seo.titleSuffix || '';
     el('sSeoDesc').value = seo.description || DEFAULT_SEO_DESC;
     el('sSeoKeys').value = seo.keywords || DEFAULT_SEO_KEYS;
@@ -213,7 +213,7 @@
     var base = el('sSeoBase').value.trim().replace(/\/+$/, '');
     if (base && !/^https?:\/\//i.test(base)) base = 'https://' + base;
     data.seo = {
-      baseUrl: base || 'https://fixandfit.store',
+      baseUrl: base || 'https://shop.fixfit.store',
       titleSuffix: el('sSeoSuffix').value.trim(),
       description: el('sSeoDesc').value.trim(),
       keywords: el('sSeoKeys').value.trim(),
