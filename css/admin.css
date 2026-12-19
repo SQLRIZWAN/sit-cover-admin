@@ -1455,3 +1455,168 @@ a.stat.stat-link .ss::after { content: " →"; }
   .log-row { flex-wrap: wrap; }
   .log-when, .log-who { min-width: 0; }
 }
+
+/* ======================================================================
+   Safed premium override — ek nazar mein saaf, kala/neon nahi.
+   Sirf override hai, purani classes waisi hi chalti hain.
+   ====================================================================== */
+:root {
+  --ink: #111827;
+  --muted: #64748b;
+  --line: #e8ebf0;
+  --bg: #f7f8fa;
+  --card: #ffffff;
+  --navy: #111827;
+  --navy2: #1f2937;
+  --sh: 0 1px 2px rgba(17, 24, 39, .04), 0 12px 32px -24px rgba(17, 24, 39, .25);
+}
+[hidden] { display: none !important; }
+html, body { overflow-x: hidden; }
+body { background: var(--bg); }
+
+/* Sidebar/topbar bhi safed */
+.side {
+  background: #ffffff;
+  color: #374151;
+  border-right: 1px solid var(--line);
+  box-shadow: none;
+}
+.side-head { border-bottom: 1px solid var(--line); }
+.side-head b { color: var(--ink); }
+.side-head small { color: #b45309; }
+.nav-label { color: #94a3b8; }
+.nav-i { color: #374151; border-radius: 12px; }
+.nav-i:hover { background: #f3f4f6; color: var(--ink); }
+.nav-i.on {
+  background: #fffbeb;
+  color: #92400e;
+  box-shadow: inset 3px 0 0 var(--gold);
+}
+.logout { background: #fef2f2; color: #b91c1c; }
+.logout:hover { background: #fee2e2; color: #991b1b; }
+.top {
+  background: rgba(255, 255, 255, .92);
+  border-bottom: 1px solid var(--line);
+}
+#preloader { background: #ffffff; }
+.pre-name { color: var(--ink); }
+.pre-sub { color: #b45309; }
+.pre-bar { background: #f1f5f9; }
+
+/* Cards / buttons saaf premium */
+.card, .stat, .ocard, .pcard, .ucard, .empty-box {
+  background: #ffffff;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: var(--sh);
+}
+.stat::after { background: linear-gradient(90deg, var(--gold), transparent); height: 2px; }
+.btn { border-radius: 12px; min-height: 42px; }
+.btn-pri {
+  background: #111827;
+  color: #ffffff;
+  box-shadow: 0 10px 22px -14px rgba(17, 24, 39, .7);
+}
+.btn-pri:hover { background: #1f2937; filter: none; }
+.btn-ghost { background: #ffffff; border-color: var(--line); color: var(--ink); }
+.btn-ghost:hover { border-color: #cbd5e1; color: var(--ink); background: #f8fafc; }
+.chip, .settings-tabs .chip, .cat-quick-btn { background: #ffffff; border-color: var(--line); }
+.chip.on, .settings-tabs .chip.on, .cat-quick-btn.on {
+  background: #111827; border-color: #111827; color: #ffffff;
+}
+.field input, .field textarea, .field select {
+  background: #ffffff;
+  border-color: var(--line);
+  border-radius: 12px;
+  min-height: 44px;
+}
+.field input:focus, .field textarea:focus, .field select:focus {
+  border-color: #111827;
+  box-shadow: 0 0 0 3px rgba(17, 24, 39, .08);
+  outline: none;
+}
+.modal { border-radius: 20px 0 0 20px; }
+.m-head, .m-foot { background: #ffffff; border-color: var(--line); }
+.mask { background: rgba(17, 24, 39, .38); }
+
+/* Payment status badges + WAMD verify/reject */
+.badge.pay-cod_pending { background: #f1f5f9; color: #334155; }
+.badge.pay-wamd_verify_pending { background: #fef3c7; color: #92400e; }
+.badge.pay-paid { background: #dcfce7; color: #15803d; }
+.badge.pay-payment_rejected { background: #fee2e2; color: #b91c1c; }
+.badge.wa { background: #dcfce7; color: #15803d; }
+.badge.google { background: #eff6ff; color: #1d4ed8; }
+.pay-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.pay-acts .btn { flex: 1 1 150px; min-height: 44px; }
+
+/* Access denied (admin claim na ho) */
+.access-denied {
+  position: fixed; inset: 0; z-index: 10001;
+  background: #f7f8fa;
+  display: flex; align-items: center; justify-content: center;
+  padding: 20px;
+}
+.access-denied-card {
+  background: #ffffff; border: 1px solid var(--line); border-radius: 20px;
+  box-shadow: var(--sh); max-width: 420px; width: 100%;
+  padding: 30px 24px; text-align: center;
+}
+.access-denied-ic { font-size: 38px; margin-bottom: 8px; }
+.access-denied-card h2 { font-size: 20px; margin-bottom: 8px; }
+.access-denied-card p { color: var(--muted); font-size: 14px; line-height: 1.6; margin-bottom: 18px; }
+.access-denied-card .btn { width: 100%; }
+
+/* User detail overlay hidden bug ka pakka ilaaj */
+.udetail-back[hidden] { display: none !important; }
+.udetail-card { border: 1px solid var(--line); box-shadow: var(--sh); }
+
+/* Phone par perfect */
+@media (max-width: 960px) {
+  .bnav {
+    background: rgba(255, 255, 255, .96);
+    border-top: 1px solid var(--line);
+    box-shadow: 0 -8px 24px -18px rgba(17, 24, 39, .35);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .bnav::-webkit-scrollbar { display: none; }
+  .bnav a { flex: 1 0 58px; min-height: 54px; justify-content: center; }
+  .bnav a.on { color: #92400e; }
+  body > .main { padding-bottom: calc(66px + env(safe-area-inset-bottom, 0px)); }
+}
+@media (max-width: 640px) {
+  .wrap-a { padding: 14px 12px 20px; }
+  .top { padding: 0 12px; height: 56px; }
+  .top h1 { font-size: 16px; }
+  .adm-email { display: none; }
+  .page-head { margin-bottom: 12px; }
+  .page-head h2 { font-size: 19px; }
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .stat { padding: 13px; border-radius: 16px; }
+  .stat .sv { font-size: 19px; }
+  .card { padding: 15px; border-radius: 16px; }
+  .modal { width: 100vw; border-radius: 0; }
+  .m-body { padding: 15px; }
+  .m-foot {
+    padding: 12px;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+  .m-foot .btn { flex: 1 1 130px; min-height: 46px; }
+  .ocard .oc-acts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .oc-act { min-height: 42px; justify-content: center; }
+  .pay-acts .btn { flex: 1 1 100%; }
+  .udetail-back { padding: 12px; align-items: flex-end; }
+  .udetail-card {
+    max-height: 92dvh;
+    border-radius: 20px;
+    padding: 18px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  }
+  .toast { width: calc(100vw - 24px); max-width: none; border-radius: 14px; }
+  input, select, textarea { font-size: 16px; }
+}
+@media (max-width: 380px) {
+  .cards { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .pgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .pcard .pc-n { font-size: 12.5px; }
+  .bnav a { flex-basis: 54px; font-size: 9.5px; }
+}
