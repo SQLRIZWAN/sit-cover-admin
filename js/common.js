@@ -783,7 +783,10 @@
         var tokenP = user.getIdTokenResult(true).catch(function () {
           return user.getIdTokenResult();
         });
+        var checkingUid = user.uid;
         tokenP.then(function (res) {
+          // Session badal gaya ho to purana token result ignore karo.
+          if (!App.AUTH.currentUser || App.AUTH.currentUser.uid !== checkingUid) return;
           var claims = (res && res.claims) || {};
           if (claims.admin !== true) {
             showAccessDenied();
@@ -829,6 +832,14 @@
 
   function attachData() {
     var DB = App.DB;
+    function onErr(name) {
+      return function (e) {
+        console.warn(name, e);
+        App.loaded[name] = true;
+        fire(name, App.state[name]);
+        if (App.toast) App.toast(name + ' load nahi hua — permission ya internet check karo.', 'err');
+      };
+    }
 
     DB.ref('config').on('value', function (s) {
       App.state.config = s.val() || null;
@@ -836,20 +847,20 @@
       var sd = $('#sdName');
       if (sd && App.state.config && App.state.config.shopName) sd.textContent = App.state.config.shopName;
       fire('config', App.state.config);
-    });
+    }, onErr('config'));
 
     DB.ref('categories').on('value', function (s) {
       App.state.categories = s.val() || {};
       App.loaded.categories = true;
       renderNavCats();
       fire('categories', App.state.categories);
-    });
+    }, onErr('categories'));
 
     DB.ref('products').on('value', function (s) {
       App.state.products = s.val() || {};
       App.loaded.products = true;
       fire('products', App.state.products);
-    });
+    }, onErr('products'));
 
     // Nav badges are "unseen only": a badge clears itself the moment you open
     // the matching page, so a red pill never sits there forever.
