@@ -22,6 +22,26 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   };
 
+  // Customer-supplied image URLs (payment screenshot, report image, user
+  // photo) are only ever rendered when they are https: or a raster
+  // data:image. javascript:/http:/data:text etc. never reach src/href.
+  App.safeImgUrl = function (v) {
+    var u = String(v == null ? '' : v).trim();
+    if (/^https:\/\/[^\s"'<>]+$/i.test(u)) return u;
+    if (/^data:image\/(png|jpe?g|webp|gif|avif|bmp);/i.test(u)) return u;
+    return '';
+  };
+
+  // Map links are built only from validated numeric coordinates.
+  App.safeMapUrl = function (lat, lng) {
+    if (lat == null || lng == null || lat === '' || lng === '' ||
+        typeof lat === 'boolean' || typeof lng === 'boolean') return null;
+    var la = Number(lat), ln = Number(lng);
+    if (!isFinite(la) || !isFinite(ln)) return null;
+    if (la < -90 || la > 90 || ln < -180 || ln > 180) return null;
+    return 'https://maps.google.com/?q=' + la + ',' + ln;
+  };
+
   App.fmtKD = function (n) {
     var v = Number(n);
     if (!isFinite(v)) v = 0;
@@ -145,14 +165,15 @@
 
   App.mediaThumb = function (m, w) {
     if (!m) return '';
+    if (typeof m === 'string') return App.safeImgUrl(fitImg(m, w || 400));
     if (m.type === 'video') {
-      if (m.thumb) return fitImg(m.thumb, w || 400);
+      if (m.thumb) return App.safeImgUrl(fitImg(m.thumb, w || 400));
       if (m.url && m.url.indexOf('/upload/') > -1) {
-        return m.url.replace('/upload/', '/upload/so_0,f_jpg,q_auto,w_' + (w || 400) + '/');
+        return App.safeImgUrl(m.url.replace('/upload/', '/upload/so_0,f_jpg,q_auto,w_' + (w || 400) + '/'));
       }
       return '';
     }
-    return fitImg(m.url, w || 400);
+    return App.safeImgUrl(fitImg(m.url, w || 400));
   };
 
   App.firstMedia = function (p) {
@@ -165,7 +186,7 @@
   App.iconKind = function (v) {
     var s = String(v == null ? '' : v).trim();
     if (!s) return 'none';
-    if (/^(https?:|data:image|assets\/|\/)/i.test(s)) return 'url';
+    if (/^(https:|data:image\/(png|jpe?g|webp|gif|avif|bmp);|assets\/|\/)/i.test(s)) return 'url';
     if (/^[a-z0-9]+(?:-[a-z0-9]+)*:[a-z0-9-]+$/i.test(s)) return 'iconify';
     return 'emoji';
   };
@@ -173,7 +194,7 @@
   App.iconSrc = function (v) {
     var s = String(v == null ? '' : v).trim();
     if (!s) return '';
-    if (/^(https?:|data:image|assets\/|\/)/i.test(s)) return s;
+    if (/^(https:|data:image\/(png|jpe?g|webp|gif|avif|bmp);|assets\/|\/)/i.test(s)) return s;
     var i = s.indexOf(':');
     if (i < 1) return '';
     var prefix = s.slice(0, i).toLowerCase();
@@ -417,9 +438,8 @@
     lines.push('*Customer:* ' + o.customer.name);
     lines.push('Phone: ' + o.customer.phone);
     lines.push('Location: ' + (o.customer.address || 'not specified'));
-    if (o.customer.lat != null) {
-      lines.push('Map: https://maps.google.com/?q=' + o.customer.lat + ',' + o.customer.lng);
-    }
+    var map1 = App.safeMapUrl(o.customer.lat, o.customer.lng);
+    if (map1) lines.push('Map: ' + map1);
     if (o.paymentScreenshot) {
       lines.push('Payment screenshot uploaded — open the order in the admin panel.');
     }
@@ -441,6 +461,7 @@
   // at their real size instead of the tiny thumbnail.
   var imgView = null;
   App.viewImage = function (src, alt) {
+    src = App.safeImgUrl(src);
     if (!src) { App.toast('No photo to show', 'err'); return; }
     if (!imgView) {
       imgView = document.createElement('div');
@@ -485,9 +506,8 @@
     L.push('Name: ' + (c.name || '—'));
     L.push('Phone: ' + (c.phone || '—'));
     L.push('Address: ' + (c.address || 'not specified'));
-    if (c.lat != null && c.lng != null) {
-      L.push('Map: https://maps.google.com/?q=' + c.lat + ',' + c.lng);
-    }
+    var mapUrl = App.safeMapUrl(c.lat, c.lng);
+    if (mapUrl) L.push('Map: ' + mapUrl);
     L.push('');
     L.push('Payment: ' + (o.paymentMethod === 'wamd' ? 'WAMD (prepaid)' : 'Cash on Delivery'));
     if (o.paymentScreenshot) {
@@ -729,28 +749,72 @@
       App.connected = s.val() === true;
     });
 
+    var claimCheckingUid = null;
+    var accessDenied = false;
+
+    function showAccessDenied() {
+      accessDenied = true;
+      App.user = null;
+      var old = document.getElementById('accessDenied');
+      if (old) old.remove();
+      var box = document.createElement('div');
+      box.id = 'accessDenied';
+      box.className = 'access-denied';
+      box.setAttribute('role', 'alertdialog');
+      box.innerHTML = '<div class="access-denied-card">' +
+        '<div class="access-denied-ic">🔒</div>' +
+        '<h2>Access denied</h2>' +
+        '<p>Is account par admin permission (admin claim) nahi hai, is liye panel nahi khulega. ' +
+        'Aap ko sign out kar diya gaya hai.</p>' +
+        '<a class="btn btn-pri" href="login.html">Login page par jao</a></div>';
+      document.body.appendChild(box);
+      var pre = $('#preloader');
+      if (pre) pre.classList.add('off');
+    }
+
     App.AUTH.onAuthStateChanged(function (user) {
       if (user) {
-        App.user = user;
-        var em = $('#admEmail');
-        if (em) em.textContent = user.email || '';
-        if (!App.authFlushed) {
-          App.authFlushed = true;
-          attachData();
-        }
-        // First paint of this session = a login. Log it once per session so
-        // refreshing the page does not spam the audit trail.
-        try {
-          if (!sessionStorage.getItem('admLogged')) {
-            sessionStorage.setItem('admLogged', '1');
-            App.logAction('login', 'Signed in to admin panel');
+        if (claimCheckingUid === user.uid && App.user) return;
+        claimCheckingUid = user.uid;
+        // Admin pehchan sirf custom claim hai: admin === true. Claim na ho
+        // to data listeners lagte hi nahi, access denied dikhta hai aur
+        // signOut ho jata hai. Force-refresh taake console mein naya set
+        // kiya gaya claim agli login par foran mile.
+        var tokenP = user.getIdTokenResult(true).catch(function () {
+          return user.getIdTokenResult();
+        });
+        tokenP.then(function (res) {
+          var claims = (res && res.claims) || {};
+          if (claims.admin !== true) {
+            showAccessDenied();
+            return App.AUTH.signOut().catch(function () {});
           }
-        } catch (e) {}
-        fire('auth', user);
-        if (onLogin()) location.replace('index.html');
+          accessDenied = false;
+          App.user = user;
+          var em = $('#admEmail');
+          if (em) em.textContent = user.email || '';
+          if (!App.authFlushed) {
+            App.authFlushed = true;
+            attachData();
+          }
+          // First paint of this session = a login. Log it once per session so
+          // refreshing the page does not spam the audit trail.
+          try {
+            if (!sessionStorage.getItem('admLogged')) {
+              sessionStorage.setItem('admLogged', '1');
+              App.logAction('login', 'Signed in to admin panel');
+            }
+          } catch (e) {}
+          fire('auth', user);
+          if (onLogin()) location.replace('index.html');
+        }).catch(function () {
+          showAccessDenied();
+          App.AUTH.signOut().catch(function () {});
+        });
       } else {
         App.user = null;
-        if (!onLogin()) location.replace('login.html');
+        claimCheckingUid = null;
+        if (!onLogin() && !accessDenied) location.replace('login.html');
       }
     });
 
