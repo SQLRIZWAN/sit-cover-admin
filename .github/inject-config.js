@@ -29,7 +29,7 @@ const cfg = {
     appId: fb.appId,
     measurementId: fb.measurementId || ''
   },
-  geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
+  geminiApiKey: '',
   geminiModels: ['gemini-3.5-flash-lite', 'gemini-2.5-flash']
 };
 
@@ -38,4 +38,3 @@ fs.mkdirSync(path.dirname(out), { recursive: true });
 fs.writeFileSync(out, 'window.APP_CONFIG = ' + JSON.stringify(cfg, null, 2) + ';\n');
 console.log('config.js injected');
 console.log('  firebase  : ' + cfg.firebase.projectId + ' @ ' + cfg.firebase.databaseURL);
-console.log('  gemini    : ' + (cfg.geminiApiKey ? 'set (key …' + cfg.geminiApiKey.slice(-6) + ')' : 'MISSING'));
