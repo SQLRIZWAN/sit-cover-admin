@@ -449,6 +449,8 @@
   App.waLink = function (num, text) {
     var n = String(num || '').replace(/[^0-9]/g, '');
     if (!n) return null;
+    if (n.length === 8) n = '965' + n;
+    if (n[0] === '0') n = '965' + n.slice(1);
     var msg = encodeURIComponent(text || '');
     // Phones: custom scheme opens the installed app instantly. wa.me shows a
     // web "Open app" interstitial in Chrome even when WhatsApp is installed.
@@ -733,11 +735,11 @@
     setTimeout(function () {
       var p = $('#preloader');
       if (p) p.classList.add('off');
-    }, 2400);
+    }, 700);
   }
 
   function onLogin() {
-    return /login\.html$/.test(location.pathname);
+    return /\/login(\.html)?\/?$/.test(location.pathname);
   }
 
   function connectDB() {
