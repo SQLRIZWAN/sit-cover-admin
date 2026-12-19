@@ -248,7 +248,6 @@
    * Kill Buttons hides this whole zone forever on this browser so the
    * panel looks clean; remove the code before going fully live.
    * ------------------------------------------------------------------ */
-  var RESET_PASSWORD = 'SQLRIZWAN';
   var KILL_KEY = 'admDangerKilled';
 
   function zoneKilled() {
@@ -270,23 +269,35 @@
   }
 
   function resetAllStats() {
-    var pw = prompt('Enter the reset password to zero all-time sales, revenue, daily stats and visitors:');
-    if (pw === null) return;
-    if (pw !== RESET_PASSWORD) {
-      App.toast('Wrong password — nothing was changed', 'err');
-      return;
-    }
     if (!confirm('Zero ALL-TIME sales, revenue, daily stats and visitor count?\n\nOrders, users and products are NOT deleted.')) return;
     if (!App.DB) { App.toast('Still connecting — try again in a second', 'err'); return; }
-    Promise.all([
-      App.DB.ref('stats/allTime').set({ orders: 0, revenue: 0 }),
-      App.DB.ref('stats/daily').set(null),
-      App.DB.ref('stats/visitors').set(null)
-    ]).then(function () {
+    // Koi hardcoded password nahi: apna login password dobara de kar
+    // reauthenticate karo, tab hi reset hoga.
+    var user = (window.firebase && firebase.auth && firebase.auth().currentUser) || App.user;
+    if (!user || !user.email || !user.reauthenticateWithCredential) {
+      App.toast('Dobara login karke phir try karo', 'err');
+      return;
+    }
+    var pw = prompt('Apna login password dobara likho (stats reset confirm karne ke liye):');
+    if (pw === null) return;
+    if (!pw) { App.toast('Password khaali hai — kuch change nahi hua', 'err'); return; }
+    var cred = firebase.auth.EmailAuthProvider.credential(user.email, pw);
+    user.reauthenticateWithCredential(cred).then(function () {
+      return Promise.all([
+        App.DB.ref('stats/allTime').set({ orders: 0, revenue: 0 }),
+        App.DB.ref('stats/daily').set(null),
+        App.DB.ref('stats/visitors').set(null)
+      ]);
+    }).then(function () {
       if (App.logAction) App.logAction('reset-all', 'Zeroed all-time sales, revenue, daily stats and visitors');
       App.toast('All stats reset to 0 ✓', 'ok');
     }).catch(function (e) {
-      App.toast('Reset failed: ' + (e && e.message ? e.message : 'try again'), 'err');
+      var code = e && e.code ? String(e.code) : '';
+      if (code.indexOf('wrong-password') > -1 || code.indexOf('invalid-credential') > -1) {
+        App.toast('Galat login password — kuch change nahi hua', 'err');
+      } else {
+        App.toast('Reset failed: ' + (e && e.message ? e.message : 'try again'), 'err');
+      }
     });
   }
 
