@@ -6,3 +6,5 @@ firebase-adminsdk*.json
 sa.json
 service-account*.json
 .DS_Store
+
+js/config.js
