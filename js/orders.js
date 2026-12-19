@@ -19,7 +19,93 @@
   // order card can show a small payment-proof thumbnail.
   var shots = {};
   function shotUrl(o) {
-    return (o && o.paymentScreenshot) ? (shots[o.id] || '') : '';
+    if (!o || !o.paymentScreenshot) return '';
+    var raw = shots[o.id] || (typeof o.paymentScreenshot === 'string' ? o.paymentScreenshot : '');
+    return App.safeImgUrl(raw);
+  }
+
+  var PAY_LABEL = {
+    cod_pending: '💵 COD pending',
+    wamd_verify_pending: '📲 WAMD verify pending',
+    paid: '✅ Paid',
+    payment_rejected: '❌ Payment rejected'
+  };
+
+  // Purane orders mein paymentStatus nahi hai — paymentMethod/status se
+  // andaza lagao taake woh bhi sahi dikhen, field ko haath lagaye baghair.
+  function paymentStatusOf(o) {
+    if (o && PAY_LABEL[o.paymentStatus]) return o.paymentStatus;
+    if (o && App.orderStatus(o) === 'delivered') return 'paid';
+    return (o && o.paymentMethod === 'wamd') ? 'wamd_verify_pending' : 'cod_pending';
+  }
+
+  function payBadge(o) {
+    var ps = paymentStatusOf(o);
+    return '<span class="badge pay-' + ps + '">' + PAY_LABEL[ps] + '</span>';
+  }
+
+  function itemPid(it) { return (it && (it.productId || it.id)) || ''; }
+
+  function fmtKm(v) {
+    var n = Number(v);
+    return (v != null && isFinite(n)) ? ' · ' + n.toFixed(1) + ' km' : '';
+  }
+
+  // Cancel/delete par stock wapas, reopen par dobara kam. stockRestored flag
+  // pehle transaction se claim hota hai taake do dafa restore na ho.
+  function stockLines(o) {
+    var byId = {}, lines = [];
+    (o.items || []).forEach(function (it) {
+      var id = String(itemPid(it) || '');
+      if (!id) return;
+      if (!byId[id]) { byId[id] = { id: id, qty: 0, name: it.name || 'Product' }; lines.push(byId[id]); }
+      byId[id].qty += Math.max(1, Number(it.qty) || 1);
+    });
+    return lines;
+  }
+
+  function moveStock(o, sign) {
+    var done = [];
+    var chain = Promise.resolve();
+    stockLines(o).forEach(function (line) {
+      chain = chain.then(function () {
+        return App.DB.ref('products/' + line.id + '/stockQty').transaction(function (cur) {
+          if (typeof cur !== 'number') return undefined; // unlimited/deleted: chhodo
+          if (sign < 0 && cur < line.qty) return undefined;
+          return cur + sign * line.qty;
+        }).then(function (res) {
+          if (res && res.committed) { done.push(line); return; }
+          if (sign < 0) {
+            var e = new Error(line.name + ' ka stock kam hai');
+            e.stockOut = true;
+            throw e;
+          }
+        });
+      });
+    });
+    return chain.then(function () { return done; }).catch(function (e) {
+      // Aadha kaam wapas lo taake hisaab na bigde.
+      return Promise.all(done.map(function (line) {
+        return App.DB.ref('products/' + line.id + '/stockQty').transaction(function (cur) {
+          return typeof cur === 'number' ? cur - sign * line.qty : undefined;
+        }).catch(function () {});
+      })).then(function () { throw e; });
+    });
+  }
+
+  function restoreStockOnce(o) {
+    if (!o || o.stockDeducted !== true || o.stockRestored === true) return Promise.resolve(false);
+    return App.DB.ref('orders/' + o.id + '/stockRestored').transaction(function (cur) {
+      return cur === true ? undefined : true;
+    }).then(function (res) {
+      if (!res || !res.committed) return false;
+      o.stockRestored = true;
+      return moveStock(o, 1).then(function () { return true; }).catch(function (e) {
+        o.stockRestored = false;
+        return App.DB.ref('orders/' + o.id + '/stockRestored').set(false)
+          .catch(function () {}).then(function () { throw e; });
+      });
+    });
   }
 
   function shortId(o) { return '#' + String(o.id || '').slice(-8).toUpperCase(); }
@@ -62,10 +148,14 @@
     if (!o) return;
     var label = shortId(o) + ' — ' + ((o.customer || {}).name || 'customer');
     if (!confirm('Delete order ' + label + '?\n\nIt is removed from this panel AND from the customer\'s tracker. This cannot be undone.')) return;
-    Promise.all([
-      App.DB.ref('orders/' + id).set(null),
-      App.DB.ref('order_shots/' + id).set(null)
-    ]).then(function () {
+    var restoreP = App.orderStatus(o) === 'delivered'
+      ? Promise.resolve(false) : restoreStockOnce(o);
+    restoreP.then(function () {
+      return Promise.all([
+        App.DB.ref('orders/' + id).set(null),
+        App.DB.ref('order_shots/' + id).set(null)
+      ]);
+    }).then(function () {
       if (App.logAction) App.logAction('order-delete', label);
       App.toast('Order deleted ✓', 'ok');
       if (openId === id) closeModal();
@@ -109,6 +199,7 @@
             '<div class="oc-top">' +
               '<b>' + shortId(o) + '</b> ' +
               '<span class="badge ' + App.esc(st) + '">' + App.esc(STATUS_LABEL[st] || st) + '</span>' +
+              payBadge(o) +
               (o.whatsappSent ? '<span class="badge wa">💬 WhatsApp</span>' : '') +
             '</div>' +
             '<div class="oc-cust">' + App.esc(cust.name || 'Customer') + ' · ' + App.esc(cust.phone || '—') + '</div>' +
@@ -117,7 +208,7 @@
             '<div class="oc-meta">' + App.fmtDate(o.createdAt) + ' · ' + items.length +
               (items.length === 1 ? ' item' : ' items') + ' · ' + qty + ' pc' +
               ' · ' + (o.paymentMethod === 'wamd' ? '📲 WAMD' : '💵 COD') +
-              (o.distanceKm != null ? ' · ' + Number(o.distanceKm).toFixed(1) + ' km' : '') +
+              fmtKm(o.distanceKm) +
             '</div>' +
           '</div>' +
           '<div class="oc-r">' +
@@ -166,15 +257,15 @@
       var thumb = it.image ? App.mediaThumb(it.image, 120) : '';
       return '<tr>' +
         '<td style="width:56px">' + (thumb ? '<img class="mini" src="' + App.esc(thumb) + '" alt="">' : '📦') + '</td>' +
-        '<td>' + App.esc(it.name) + '</td>' +
+        '<td>' + App.esc(it.name) +
+          (itemPid(it) ? '<br><small class="muted-v">#' + App.esc(String(itemPid(it)).slice(-8).toUpperCase()) + '</small>' : '') +
+        '</td>' +
         '<td>×' + Number(it.qty || 1) + '</td>' +
         '<td style="text-align:right"><b>' + App.fmtKD(Number(it.price) * Number(it.qty)) + '</b></td>' +
       '</tr>';
     }).join('');
 
-    var mapUrl = cust.lat != null
-      ? 'https://maps.google.com/?q=' + cust.lat + ',' + cust.lng
-      : null;
+    var mapUrl = App.safeMapUrl(cust.lat, cust.lng);
 
     var shot = o.paymentScreenshot
       ? '<div class="field"><label>Payment screenshot</label><div id="shotBox"><div class="empty-box" style="padding:14px"><b>Loading screenshot…</b></div></div></div>'
@@ -215,7 +306,17 @@
       '<div class="row2">' +
         '<div class="field"><label>Placed</label><div class="val">' + App.fmtDate(o.createdAt) + '</div></div>' +
         '<div class="field"><label>Payment</label><div class="val">' +
-          (o.paymentMethod === 'wamd' ? '📲 WAMD (prepaid)' : '💵 Cash on Delivery') + '</div></div>' +
+          (o.paymentMethod === 'wamd' ? '📲 WAMD (prepaid)' : '💵 Cash on Delivery') +
+          ' ' + payBadge(o) +
+          (o.paymentMethod === 'wamd'
+            ? '<div class="pay-acts">' +
+              (paymentStatusOf(o) !== 'paid'
+                ? '<button type="button" class="btn btn-pri btn-sm" data-payact="paid">✅ WAMD Verify — Paid</button>' : '') +
+              (paymentStatusOf(o) !== 'payment_rejected'
+                ? '<button type="button" class="btn btn-danger btn-sm" data-payact="payment_rejected">❌ Payment Reject</button>' : '') +
+              '</div>'
+            : '') +
+          '</div></div>' +
       '</div>' +
       '<div class="field"><label>Items (' + (o.items || []).length + ' product' +
         ((o.items || []).length === 1 ? '' : 's') + ')</label>' +
@@ -223,7 +324,7 @@
       '<div class="row2">' +
         '<div class="field"><label>Subtotal</label><div class="val">' + App.fmtKD(o.subtotal) + '</div></div>' +
         '<div class="field"><label>Delivery' +
-          (o.distanceKm != null ? ' (' + Number(o.distanceKm).toFixed(1) + ' km)' : '') + '</label>' +
+          (fmtKm(o.distanceKm) ? ' (' + fmtKm(o.distanceKm).slice(3) + ')' : '') + '</label>' +
           '<div class="val">' + App.fmtKD(o.deliveryFee) + '</div></div>' +
       '</div>' +
       '<div class="field"><label>Total</label><div class="val big-v">' + App.fmtKD(o.total) + '</div></div>' +
@@ -231,7 +332,7 @@
         '<div class="field"><label>Customer</label><div class="val">' +
           App.esc(cust.name || '—') + '<br>' + App.esc(cust.phone || '—') + '</div></div>' +
         '<div class="field"><label>Address</label><div class="val">' + App.esc(cust.address || 'not specified') +
-          (mapUrl ? '<br><a href="' + mapUrl + '" target="_blank" rel="noopener">📍 Open in Google Maps</a>' : '') +
+          (mapUrl ? '<br><a href="' + App.esc(mapUrl) + '" target="_blank" rel="noopener">📍 Open in Google Maps</a>' : '') +
         '</div></div>' +
       '</div>' +
       '<div class="row2">' +
@@ -240,6 +341,10 @@
         '<div class="field"><label>WhatsApp hand-off</label><div class="val">' +
           (o.whatsappSent ? '🟢 Sent to shop chat' : '⚪ Not sent yet') + '</div></div>' +
       '</div>' + plan + shot;
+
+    $$('#omBody [data-payact]').forEach(function (b) {
+      b.addEventListener('click', function () { setPaymentStatus(openId, b.getAttribute('data-payact')); });
+    });
 
     var dlSave = el('dlSave');
     if (dlSave) dlSave.addEventListener('click', function () { savePlan(false); });
@@ -288,14 +393,14 @@
     if (o.paymentScreenshot) {
       var box = document.getElementById('shotBox');
       if (box) {
-        var cached = shots[o.id];
+        var cached = shotUrl(o);
         if (cached) {
           box.innerHTML = '<a href="' + App.esc(cached) + '" target="_blank" rel="noopener">' +
             '<img class="shot" src="' + App.esc(cached) + '" alt="payment screenshot"></a>';
         } else {
         App.DB.ref('order_shots/' + o.id).once('value').then(function (s) {
-          var d = s.val();
-          if (d && typeof d === 'string') {
+          var d = App.safeImgUrl(s.val());
+          if (d) {
             box.innerHTML = '<a href="' + App.esc(d) + '" target="_blank" rel="noopener">' +
               '<img class="shot" src="' + App.esc(d) + '" alt="payment screenshot"></a>';
           } else {
@@ -344,6 +449,28 @@
     });
   }
 
+  function setPaymentStatus(id, ps) {
+    var o = findOrder(id);
+    if (!o || (ps !== 'paid' && ps !== 'payment_rejected')) return;
+    if (ps === 'payment_rejected' &&
+        !window.confirm('WAMD payment reject kar dein? Customer ko dobara payment/screenshot bhejna hoga.')) return;
+    var patch = {
+      paymentStatus: ps,
+      updatedAt: firebase.database.ServerValue.TIMESTAMP
+    };
+    if (ps === 'paid') patch.paymentVerifiedAt = firebase.database.ServerValue.TIMESTAMP;
+    if (ps === 'payment_rejected') patch.paymentRejectedAt = firebase.database.ServerValue.TIMESTAMP;
+    App.DB.ref('orders/' + id).update(patch).then(function () {
+      o.paymentStatus = ps;
+      if (App.logAction) App.logAction('order-payment', shortId(o) + ' → ' + PAY_LABEL[ps]);
+      App.toast(ps === 'paid' ? 'WAMD payment verified — Paid ✓' : 'Payment rejected', ps === 'paid' ? 'ok' : 'err');
+      render();
+      if (openId === id) openOrder(id);
+    }).catch(function (e) {
+      App.toast('Update failed: ' + e.message, 'err');
+    });
+  }
+
   function setStatus(id, st) {
     if (!id) return;
     var patch = {
@@ -358,13 +485,30 @@
       patch.shippedAt = null;
       patch.deliveredAt = null;
     }
-    App.DB.ref('orders/' + id).update(patch).then(function () {
+    var ord0 = findOrder(id);
+    var prevSt = ord0 ? App.orderStatus(ord0) : '';
+    var stockP = Promise.resolve();
+    if (st === 'cancelled' && ord0) {
+      stockP = restoreStockOnce(ord0).then(function (did) {
+        if (did) patch.stockRestored = true;
+      });
+    } else if (st === 'new' && prevSt === 'cancelled' && ord0 &&
+               ord0.stockDeducted === true && ord0.stockRestored === true) {
+      // Reopen par stock dobara kam karo; kam ho to reopen roko.
+      stockP = moveStock(ord0, -1).then(function () {
+        patch.stockRestored = false;
+        ord0.stockRestored = false;
+      });
+    }
+    stockP.then(function () {
+      return App.DB.ref('orders/' + id).update(patch);
+    }).then(function () {
       var ord = findOrder(id);
       if (App.logAction) App.logAction('order-status', shortId(ord || { id: id }) + ' → ' + (STATUS_LABEL[st] || st));
       App.toast('Order → ' + (STATUS_LABEL[st] || st) + ' ✓', 'ok');
       closeModal();
     }).catch(function (e) {
-      App.toast('Update failed: ' + e.message, 'err');
+      App.toast(e && e.stockOut ? e.message + ' — status change nahi hua' : 'Update failed: ' + e.message, 'err');
     });
   }
 
