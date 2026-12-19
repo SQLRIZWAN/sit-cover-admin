@@ -13,9 +13,9 @@
     box.innerHTML = '<div class="olist">' + list.map(function (r) {
       var resolved = r.status === 'resolved';
       var shot = r.image
-        ? '<button type="button" class="rp-thumb" data-img="' + App.esc(r.image) +
+        ? '<button type="button" class="rp-thumb" data-img="' + App.esc(App.safeImgUrl ? App.safeImgUrl(r.image) : '') +
           '" data-alt="' + App.esc(r.name || 'Report') + ' screenshot" title="Open screenshot full size">' +
-          '<img src="' + App.esc(r.image) + '" alt="report screenshot" loading="lazy"></button>'
+          '<img src="' + App.esc(App.safeImgUrl ? App.safeImgUrl(r.image) : '') + '" alt="report screenshot" loading="lazy"></button>'
         : '';
       return '<div class="ocard">' +
         '<div class="oc-main">' +
