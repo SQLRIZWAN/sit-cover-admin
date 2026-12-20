@@ -40,7 +40,9 @@
     var html = '<a class="cat-quick-btn' + (!catId ? ' on' : '') + '" href="products.html">All Products</a>';
     cats().forEach(function (c) {
       html += '<a class="cat-quick-btn' + (catId === c.id ? ' on' : '') + '" href="products.html?cat=' + encodeURIComponent(c.id) + '">' +
-        App.esc(c.icon || '📦') + ' ' + App.esc(c.name) + '</a>';
+        // Icon emoji bhi ho sakta hai, Iconify code ya uploaded image bhi —
+        // iconHTML teeno sahi dikhata hai, esc() code/URL text chhaap deta tha.
+        App.iconHTML(c.icon || '📦') + ' ' + App.esc(c.name) + '</a>';
     });
     html += '<a class="cat-quick-btn add" href="categories.html">＋ New Category</a>';
     box.innerHTML = html;
@@ -441,6 +443,7 @@
       return;
     }
     var saveId = editingId;
+    var wasEditProduct = !!saveId;
     var name = el('pfName').value.trim();
     var price = parseFloat(el('pfPrice').value);
     var cat = el('pfCat').value;
@@ -533,7 +536,18 @@
     }
 
     var finishSave = function (thumb, mini) {
-      var data = {
+      // Purane product ke extra fields (jo is form mein nahi hain) preserve
+      // karo — pehle poora node naye data se badal jata tha aur woh fields
+      // hamesha ke liye ud jate the. media alag node mein hai, woh purana
+      // wala yahan mat rakho warna stale media dikhega.
+      var data = {};
+      if (saveId) {
+        var oldP = (App.state.products || {})[saveId] || {};
+        for (var ok in oldP) {
+          if (ok !== 'id' && ok !== 'media') data[ok] = oldP[ok];
+        }
+      }
+      Object.assign(data, {
         name: name,
         price: Math.round(price * 1000) / 1000,
         wasPrice: wasPrice,
@@ -547,11 +561,16 @@
         mini: mini || thumb || '',
         videoFirst: videoFirst,
         updatedAt: firebase.database.ServerValue.TIMESTAMP
-      };
+      });
 
       var key = saveId;
       if (!key) {
         key = App.DB.ref('products').push().key;
+        // Nayi key foran editingId bana do: video chunk fail ho jaye to
+        // dobara Save wohi product update karega, duplicate naya product
+        // nahi banega (pehle har retry ek aur aadha product chhod jata tha).
+        editingId = key;
+        saveId = key;
         data.createdAt = firebase.database.ServerValue.TIMESTAMP;
       } else {
         data.createdAt = ((App.state.products || {})[saveId] || {}).createdAt || firebase.database.ServerValue.TIMESTAMP;
@@ -578,16 +597,20 @@
         saving = false;
         btn.disabled = false;
         btn.textContent = '✅ Submit Product';
-        var wasEdit = !!saveId;
         if (editingId === saveId) closeModal();
-        if (App.logAction) App.logAction(wasEdit ? 'product-edit' : 'product-add', name);
+        if (App.logAction) App.logAction(wasEditProduct ? 'product-edit' : 'product-add', name);
         App.toast('Product saved — live on website ✓', 'ok');
       };
       var failed = function (e) {
         saving = false;
         btn.disabled = false;
         btn.textContent = '✅ Submit Product';
-        App.toast('Save failed: ' + (e && e.message ? e.message : ''), 'err');
+        // editingId wohi key rehti hai, is liye dobara Save dabane se wohi
+        // (aadha) product pura hoga — duplicate nahi banega. Modal band
+        // karke dobara Add karne se duplicate ban sakta hai, is liye
+        // yahin se retry karne ko kaho.
+        App.toast('Save failed: ' + (e && e.message ? e.message : '') +
+          ' — yahin dobara Save dabao, duplicate product nahi banega', 'err');
       };
 
       App.DB.ref().update(upd)

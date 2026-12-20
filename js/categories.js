@@ -267,11 +267,14 @@
     btn.disabled = true;
     btn.textContent = 'Saving…';
 
+    // editingId pehle pakdo: closeModal() usay null kar deta hai, is liye
+    // edit bhi log mein hamesha 'category-add' likha jata tha.
+    var wasEdit = !!editingId;
     var ok = function () {
       btn.disabled = false;
       btn.textContent = '💾 Save Category';
+      if (App.logAction) App.logAction(wasEdit ? 'category-edit' : 'category-add', name);
       closeModal();
-      if (App.logAction) App.logAction(editingId ? 'category-edit' : 'category-add', name);
       App.toast('Category saved — website tab updated ✓', 'ok');
     };
     var bad = function (e) {

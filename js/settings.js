@@ -101,7 +101,8 @@
     return '<tr class="tier">' +
       '<td><input class="t-max" type="number" min="1" step="any" inputmode="decimal" value="' +
         (t && t.maxKm != null ? t.maxKm : '') + '" placeholder="any distance"></td>' +
-      '<td><input class="t-fee" type="number" min="0" step="any" inputmode="decimal" value="' +
+      '<td><input class="t-fee" type="number" min="0" max="5" step="0.5" inputmode="decimal" ' +
+        'title="Sirf 0, 1, 1.5, 2, 3 ya 5 KD" value="' +
         (t && t.fee != null ? t.fee : '') + '" required></td>' +
       '<td><button class="icbtn danger" data-act="del">🗑</button></td>' +
     '</tr>';
@@ -124,6 +125,10 @@
     });
   }
 
+  // Database rules order ki deliveryFee sirf inhi values par qabool karti
+  // hain — is se bahar ki fee set karne se har order reject ho jata tha.
+  var ALLOWED_FEES = [0, 1, 1.5, 2, 3, 5];
+
   function readTiers() {
     var tiers = [];
     var bad = false;
@@ -132,7 +137,7 @@
       var feeRaw = tr.querySelector('.t-fee').value.trim();
       if (feeRaw === '') { bad = true; return; }
       var fee = parseFloat(feeRaw);
-      if (!isFinite(fee) || fee < 0) { bad = true; return; }
+      if (!isFinite(fee) || ALLOWED_FEES.indexOf(Math.round(fee * 1000) / 1000) === -1) { bad = true; return; }
       var maxKm = maxRaw === '' ? null : parseFloat(maxRaw);
       if (maxKm != null && (!isFinite(maxKm) || maxKm <= 0)) { bad = true; return; }
       tiers.push({ maxKm: maxKm, fee: Math.round(fee * 1000) / 1000 });
@@ -181,10 +186,25 @@
     if (!shop) { App.toast('Shop name is required', 'err'); el('sShop').focus(); return; }
 
     var tiers = readTiers();
-    if (!tiers) { App.toast('Each delivery row needs a valid distance and fee', 'err'); return; }
+    if (!tiers) {
+      App.toast('Delivery fee sirf 0, 1, 1.5, 2, 3 ya 5 KD ho sakti hai — har row check karo', 'err');
+      return;
+    }
 
-    var lat = parseFloat(el('sLat').value);
-    var lng = parseFloat(el('sLng').value);
+    var latRaw = el('sLat').value.trim();
+    var lngRaw = el('sLng').value.trim();
+    var lat = parseFloat(latRaw);
+    var lng = parseFloat(lngRaw);
+    if (latRaw === '' || !isFinite(lat) || lat < -90 || lat > 90) {
+      App.toast('Shop latitude -90 se 90 ke beech hona chahiye', 'err');
+      el('sLat').focus();
+      return;
+    }
+    if (lngRaw === '' || !isFinite(lng) || lng < -180 || lng > 180) {
+      App.toast('Shop longitude -180 se 180 ke beech hona chahiye', 'err');
+      el('sLng').focus();
+      return;
+    }
 
     var data = Object.assign({}, App.state.config || {});
     data.shopName = shop;
@@ -201,8 +221,8 @@
     data.visitorCountingEnabled = el('sVisitors').checked;
     data.address = el('sAddr').value.trim();
     data.addressAr = el('sAddrAr').value.trim();
-    data.shopLat = isFinite(lat) ? lat : 29.2844;
-    data.shopLng = isFinite(lng) ? lng : 47.9656;
+    data.shopLat = lat;
+    data.shopLng = lng;
     data.deliveryTiers = tiers;
     data.branding = {
       logo: brand.logo || '',

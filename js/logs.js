@@ -4,6 +4,8 @@
   var entries = [];
   var query = '';
   var attached = false;
+  var loaded = false;
+  var loadError = '';
 
   function el(id) { return document.getElementById(id); }
   function esc(v) { return App.esc(v); }
@@ -12,6 +14,7 @@
     login: '🔐 Login',
     logout: '🚪 Logout',
     'order-status': '🧾 Order status',
+    'order-payment': '💵 Order payment',
     'order-delete': '🗑 Order deleted',
     'order-delivery': '📅 Delivery plan',
     'product-add': '📦 Product added',
@@ -41,6 +44,15 @@
     var box = el('logList');
     if (!box) return;
 
+    if (loadError) {
+      box.innerHTML = '<div class="empty-box"><b>Cannot read the admin log</b>' + esc(loadError) + '</div>';
+      return;
+    }
+    if (!loaded) {
+      box.innerHTML = '<div class="empty-box"><div class="big">📜</div><b>Loading admin log…</b>' +
+        'Waiting for the shop database.</div>';
+      return;
+    }
     if (!entries.length) {
       box.innerHTML = '<div class="empty-box"><div class="big">📜</div><b>No admin actions yet</b>' +
         'Login, order changes, product edits and settings saves will appear here with date and time.</div>';
@@ -78,12 +90,15 @@
     if (attached || !App.DB || !App.user) return;
     attached = true;
     App.DB.ref('adminLogs').orderByChild('at').limitToLast(500).on('value', function (s) {
+      loaded = true;
+      loadError = '';
       entries = snapshotToArray(s);
       entries.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
       render();
     }, function (err) {
-      el('logList').innerHTML = '<div class="empty-box"><b>Cannot read the admin log</b>' +
-        esc((err && err.message) || 'The database refused this request.') + '</div>';
+      loaded = true;
+      loadError = (err && err.message) || 'The database refused this request.';
+      render();
     });
   }
 

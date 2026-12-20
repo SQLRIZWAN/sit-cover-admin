@@ -35,7 +35,10 @@
   // andaza lagao taake woh bhi sahi dikhen, field ko haath lagaye baghair.
   function paymentStatusOf(o) {
     if (o && PAY_LABEL[o.paymentStatus]) return o.paymentStatus;
-    if (o && App.orderStatus(o) === 'delivered') return 'paid';
+    // Delivered COD = cash mil gaya, paid samjho. Lekin delivered WAMD bina
+    // verify kiye paid NAHI dikhna chahiye — verify pending hi rahega jab
+    // tak admin khud Paid na kare.
+    if (o && App.orderStatus(o) === 'delivered' && o.paymentMethod !== 'wamd') return 'paid';
     return (o && o.paymentMethod === 'wamd') ? 'wamd_verify_pending' : 'cod_pending';
   }
 
@@ -108,14 +111,166 @@
     });
   }
 
+  // Reopen par stock dobara kam karne ka claim: stockRestored true->false
+  // transaction se pehle claim karo, taake double click / doosra admin wohi
+  // stock do dafa na kaat de. Claim na mile to reopen rok do.
+  function claimStockDeduct(o) {
+    if (!o || o.stockDeducted !== true || o.stockRestored !== true) return Promise.resolve(false);
+    return App.DB.ref('orders/' + o.id + '/stockRestored').transaction(function (cur) {
+      return cur === true ? false : undefined;
+    }).then(function (res) {
+      if (!res || !res.committed) {
+        var e = new Error('Ye order pehle hi reopen ho raha hai / ho chuka hai');
+        e.stockOut = true;
+        throw e;
+      }
+      o.stockRestored = false;
+      return moveStock(o, -1).then(function () { return true; }).catch(function (e) {
+        // Stock kam na ho saka to claim wapas karo.
+        o.stockRestored = true;
+        return App.DB.ref('orders/' + o.id + '/stockRestored').set(true)
+          .catch(function () {}).then(function () { throw e; });
+      });
+    });
+  }
+
+  // Status update fail ho jaye to pehle kiya gaya stock move ulta karo,
+  // warna order active rehta aur stock galat ho jata tha.
+  function rollbackStockMove(o, did, wasRestore) {
+    if (!did || !o) return Promise.resolve();
+    // wasRestore=true: stock wapas diya tha, ab dobara kaato.
+    // wasRestore=false: reopen par kaata tha, ab wapas do.
+    return moveStock(o, wasRestore ? -1 : 1).then(function () {
+      o.stockRestored = !wasRestore;
+      return App.DB.ref('orders/' + o.id + '/stockRestored').set(!wasRestore);
+    }).catch(function () {
+      // Rollback bhi na ho to flag waisa hi chhodo jo asal stock se milta
+      // hai, taake agli koshish double move na kare.
+    });
+  }
+
+  /* ------------------------------------------------------------------ *
+   * Stats (allTime / daily / customers) — order bante waqt shop inhen
+   * badhati hai, is liye cancel/delete par utna hi kam karna padega,
+   * warna revenue hamesha zyada dikhta tha. statsRemoved flag pehle
+   * transaction se claim hota hai taake decrement sirf ek dafa ho;
+   * reopen par wohi flag ulta claim karke stats wapas badha dete hain.
+   * ------------------------------------------------------------------ */
+  function kuwaitDateKey(ts) {
+    var t = Number(ts);
+    if (!isFinite(t) || t <= 0) return App.todayKey();
+    try {
+      var d = new Date(new Date(t).toLocaleString('en-US', { timeZone: 'Asia/Kuwait' }));
+      return d.getFullYear() + '-' + App.pad(d.getMonth() + 1) + '-' + App.pad(d.getDate());
+    } catch (e) { return App.todayKey(); }
+  }
+
+  function adjustStatsNode(path, sign, total) {
+    return App.DB.ref(path).transaction(function (cur) {
+      if (!cur || typeof cur !== 'object') return undefined; // node hi nahi: banao mat
+      var orders = Math.max(0, (Number(cur.orders) || 0) + sign);
+      var revenue = Math.max(0, Math.round(((Number(cur.revenue) || 0) + sign * total) * 1000) / 1000);
+      var out = {};
+      for (var k in cur) out[k] = cur[k];
+      out.orders = orders;
+      out.revenue = revenue;
+      return out;
+    }).then(function (res) { return !!(res && res.committed); });
+  }
+
+  function adjustStats(o, sign) {
+    var total = Math.round((Number(o.total) || 0) * 1000) / 1000;
+    var donePaths = [];
+    var paths = ['stats/allTime', 'stats/daily/' + kuwaitDateKey(o.createdAt)];
+    var chain = Promise.resolve();
+    paths.forEach(function (p) {
+      chain = chain.then(function () {
+        return adjustStatsNode(p, sign, total).then(function (did) {
+          if (did) donePaths.push(p);
+        });
+      });
+    });
+    // Customer wala hisaab: key ka format shop taraf hai, is liye fid se
+    // dhoondh kar sirf usi ek entry ko adjust karo.
+    chain = chain.then(function () {
+      if (!o.fid && !o.uid) return null;
+      return App.DB.ref('stats/customers').once('value').then(function (s) {
+        var foundKey = null;
+        s.forEach(function (ch) {
+          if (foundKey) return;
+          var v = ch.val() || {};
+          if ((o.fid && v.fid === o.fid) || (o.uid && (v.uid === o.uid || ch.key === o.uid))) {
+            if (sign > 0 || (Number(v.orders) || 0) > 0) foundKey = ch.key;
+          }
+        });
+        if (!foundKey) return null;
+        var p = 'stats/customers/' + foundKey;
+        return adjustStatsNode(p, sign, total).then(function (did) {
+          if (did) donePaths.push(p);
+        });
+      });
+    });
+    return chain.catch(function (e) {
+      // Aadha stats adjust ho gaya ho to woh bhi wapas lo.
+      var undo = Promise.resolve();
+      donePaths.slice().reverse().forEach(function (p) {
+        undo = undo.then(function () { return adjustStatsNode(p, -sign, total).catch(function () {}); });
+      });
+      return undo.then(function () { throw e; });
+    });
+  }
+
+  // Cancel/delete: stats ek dafa kam. Claim na mile (pehle hi kam ho chuka)
+  // to false — dobara decrement kabhi nahi.
+  function claimStatsRemove(o) {
+    return App.DB.ref('orders/' + o.id + '/statsRemoved').transaction(function (cur) {
+      return cur === true ? undefined : true;
+    }).then(function (res) {
+      if (!res || !res.committed) return false;
+      o.statsRemoved = true;
+      return adjustStats(o, -1).then(function () { return true; }).catch(function (e) {
+        o.statsRemoved = false;
+        return App.DB.ref('orders/' + o.id + '/statsRemoved').set(false)
+          .catch(function () {}).then(function () { throw e; });
+      });
+    });
+  }
+
+  // Reopen: jo stats cancel par kam hue the woh wapas badhao, ek dafa.
+  function claimStatsRestore(o) {
+    if (!o || o.statsRemoved !== true) return Promise.resolve(false);
+    return App.DB.ref('orders/' + o.id + '/statsRemoved').transaction(function (cur) {
+      return cur === true ? false : undefined;
+    }).then(function (res) {
+      if (!res || !res.committed) return false;
+      o.statsRemoved = false;
+      return adjustStats(o, 1).then(function () { return true; }).catch(function (e) {
+        o.statsRemoved = true;
+        return App.DB.ref('orders/' + o.id + '/statsRemoved').set(true)
+          .catch(function () {}).then(function () { throw e; });
+      });
+    });
+  }
+
+  function rollbackStatsMove(o, did, wasRemove) {
+    if (!did || !o) return Promise.resolve();
+    return adjustStats(o, wasRemove ? 1 : -1).then(function () {
+      o.statsRemoved = !wasRemove;
+      return App.DB.ref('orders/' + o.id + '/statsRemoved').set(!wasRemove);
+    }).catch(function () {});
+  }
+
   function shortId(o) { return '#' + String(o.id || '').slice(-8).toUpperCase(); }
 
   // Customer dialables — Kuwait local numbers become wa.me/965… like the
   // order modal does, so both paths always agree.
   function waNum(phone) {
+    // 00965… wala number bhi sahi bane — common.js ka ek hi normalizer.
+    if (App.waNum) return App.waNum(phone);
     var n = String(phone || '').replace(/[^0-9]/g, '');
-    if (!n) return '';
-    if (n.length === 8) n = '965' + n; else if (n[0] === '0') n = '965' + n.slice(1);
+    if (n.indexOf('00') === 0) n = n.slice(2);
+    if (n.length === 8) n = '965' + n;
+    else if (n.length === 9 && n[0] === '0') n = '965' + n.slice(1);
     return n;
   }
 
@@ -148,9 +303,17 @@
     if (!o) return;
     var label = shortId(o) + ' — ' + ((o.customer || {}).name || 'customer');
     if (!confirm('Delete order ' + label + '?\n\nIt is removed from this panel AND from the customer\'s tracker. This cannot be undone.')) return;
+    var didStock = false;
+    var didStats = false;
     var restoreP = App.orderStatus(o) === 'delivered'
       ? Promise.resolve(false) : restoreStockOnce(o);
-    restoreP.then(function () {
+    restoreP.then(function (did) {
+      didStock = !!did;
+      // Delete par stats bhi kam — lekin cancelled order ke stats cancel
+      // par pehle hi kam ho chuke hon to claim nahi milega, double nahi hoga.
+      return claimStatsRemove(o);
+    }).then(function (did) {
+      didStats = !!did;
       return Promise.all([
         App.DB.ref('orders/' + id).set(null),
         App.DB.ref('order_shots/' + id).set(null)
@@ -160,7 +323,25 @@
       App.toast('Order deleted ✓', 'ok');
       if (openId === id) closeModal();
     }).catch(function (e) {
-      App.toast('Delete failed: ' + e.message, 'err');
+      // Order asal mein delete ho gaya ho aur sirf screenshot wala hissa
+      // fail hua ho to rollback mat karo — warna aadha order wapas ban
+      // jayega. Pehle check karo order bacha hai ya nahi.
+      App.DB.ref('orders/' + id).once('value').then(function (s) {
+        if (!s.exists()) {
+          App.DB.ref('order_shots/' + id).set(null).catch(function () {});
+          if (App.logAction) App.logAction('order-delete', label);
+          App.toast('Order deleted ✓', 'ok');
+          if (openId === id) closeModal();
+          return null;
+        }
+        return rollbackStatsMove(o, didStats, true).then(function () {
+          return rollbackStockMove(o, didStock, true);
+        }).then(function () {
+          App.toast('Delete failed: ' + e.message, 'err');
+        });
+      }).catch(function () {
+        App.toast('Delete failed: ' + e.message, 'err');
+      });
     });
   }
 
@@ -217,8 +398,12 @@
               ? '<div class="oc-shot" data-shot="' + App.esc(o.id) + '" title="Payment screenshot">' +
                   (shot ? '<img src="' + App.esc(shot) + '" alt="payment screenshot">' : '<span>📸</span>') +
                 '</div>'
-              : (paymentStatusOf(o) !== 'paid'
-                ? '<div class="pay-acts"><button type="button" class="btn btn-pri btn-sm" data-payact="paid">✅ COD Cash Mila — Paid</button></div>' : '')) +
+              : '') +
+            // COD Paid button card par bhi kaam kare — screenshot ho ya na
+            // ho, aur cancelled order par nahi. data-stop zaroori hai warna
+            // click card ka modal khol deta tha, Paid hota hi nahi tha.
+            (o.paymentMethod !== 'wamd' && paymentStatusOf(o) !== 'paid' && st !== 'cancelled'
+              ? '<div class="pay-acts"><button type="button" class="btn btn-pri btn-sm" data-payact="paid" data-stop="1">✅ COD Cash Mila — Paid</button></div>' : '') +
             '<button class="btn btn-ghost btn-sm oc-open">View ▸</button>' +
           '</div>' +
         '</div>' +
@@ -234,6 +419,9 @@
         a.addEventListener('click', function (e) {
           e.stopPropagation();
           if (a.getAttribute('data-act') === 'del') deleteOrder(c.getAttribute('data-id'));
+          if (a.getAttribute('data-payact')) {
+            setPaymentStatus(c.getAttribute('data-id'), a.getAttribute('data-payact'));
+          }
         });
       });
     });
@@ -317,7 +505,11 @@
               (paymentStatusOf(o) !== 'payment_rejected'
                 ? '<button type="button" class="btn btn-danger btn-sm" data-payact="payment_rejected">❌ Payment Reject</button>' : '') +
               '</div>'
-            : '') +
+            : (paymentStatusOf(o) !== 'paid' && st !== 'cancelled'
+              ? '<div class="pay-acts">' +
+                '<button type="button" class="btn btn-pri btn-sm" data-payact="paid">✅ COD Cash Mila — Paid</button>' +
+                '</div>'
+              : '')) +
           '</div></div>' +
       '</div>' +
       '<div class="field"><label>Items (' + (o.items || []).length + ' product' +
@@ -356,8 +548,7 @@
     var shopWaText = '';
     try { shopWaText = App.buildWaMessage(o, cfg); } catch (e) {}
     var shopLink = App.waLink(cfg.whatsappNumber || cfg.ownerPhone, shopWaText);
-    var custNum = String(cust.phone || '').replace(/[^0-9]/g, '');
-    if (custNum && custNum.length === 8) custNum = '965' + custNum; else if (custNum && custNum[0] === '0') custNum = '965' + custNum.slice(1);
+    var custNum = waNum(cust.phone);
     var custLink = custNum ? 'https://wa.me/' + custNum : null;
 
     el('omFoot').innerHTML =
@@ -416,10 +607,22 @@
     }
   }
 
+  var deepLinkDone = false;
+
   function closeModal() {
     el('mMask').classList.remove('on');
     el('oModal').classList.remove('on');
     openId = null;
+    // ?o= wala link band karne ke baad URL se hata do, warna agla live
+    // update modal dobara khol deta tha.
+    deepLinkDone = true;
+    try {
+      var u = new URL(location.href);
+      if (u.searchParams.has('o')) {
+        u.searchParams.delete('o');
+        history.replaceState(null, '', u.pathname + (u.searchParams.toString() ? '?' + u.searchParams.toString() : '') + u.hash);
+      }
+    } catch (e) {}
   }
 
   function savePlan(clear) {
@@ -465,7 +668,9 @@
     App.DB.ref('orders/' + id).update(patch).then(function () {
       o.paymentStatus = ps;
       if (App.logAction) App.logAction('order-payment', shortId(o) + ' → ' + PAY_LABEL[ps]);
-      App.toast(ps === 'paid' ? 'WAMD payment verified — Paid ✓' : 'Payment rejected', ps === 'paid' ? 'ok' : 'err');
+      App.toast(ps === 'paid'
+        ? (o.paymentMethod === 'wamd' ? 'WAMD payment verified — Paid ✓' : 'COD cash mila — Paid ✓')
+        : 'Payment rejected', ps === 'paid' ? 'ok' : 'err');
       render();
       if (openId === id) openOrder(id);
     }).catch(function (e) {
@@ -473,44 +678,95 @@
     });
   }
 
+  var statusBusy = {};
+
   function setStatus(id, st) {
-    if (!id) return;
+    if (!id || statusBusy[id]) return; // double click par do dafa kaam nahi
+    var ord0 = findOrder(id);
+    if (!ord0) return;
+    var prevSt = App.orderStatus(ord0);
+    if (prevSt === st) return;
+    statusBusy[id] = true;
+
     var patch = {
       status: st,
       updatedAt: firebase.database.ServerValue.TIMESTAMP
     };
     if (st === 'confirmed') patch.confirmedAt = firebase.database.ServerValue.TIMESTAMP;
     if (st === 'shipped') patch.shippedAt = firebase.database.ServerValue.TIMESTAMP;
-    if (st === 'delivered') { patch.deliveredAt = firebase.database.ServerValue.TIMESTAMP; var _o=findOrder(id); if (_o && _o.paymentMethod !== 'wamd') { patch.paymentStatus='paid'; patch.paymentVerifiedAt=firebase.database.ServerValue.TIMESTAMP; } }
+    if (st === 'delivered') {
+      patch.deliveredAt = firebase.database.ServerValue.TIMESTAMP;
+      // COD delivered = cash mila. WAMD delivered par paymentStatus haath
+      // mat lagao — verify pending hi rahega jab tak admin Paid na kare.
+      if (ord0.paymentMethod !== 'wamd') {
+        patch.paymentStatus = 'paid';
+        patch.paymentVerifiedAt = firebase.database.ServerValue.TIMESTAMP;
+      }
+    }
     if (st === 'new') {
       patch.confirmedAt = null;
       patch.shippedAt = null;
       patch.deliveredAt = null;
+      // Reopen par purana delivery plan saaf — customer ko purani date/
+      // time/message dobara nahi dikhna chahiye.
+      patch.deliveryDate = null;
+      patch.deliveryTime = null;
+      patch.deliveryNote = null;
     }
-    var ord0 = findOrder(id);
-    var prevSt = ord0 ? App.orderStatus(ord0) : '';
-    var stockP = Promise.resolve();
-    if (st === 'cancelled' && ord0) {
-      stockP = restoreStockOnce(ord0).then(function (did) {
+
+    var didStock = false;   // stock move hua?
+    var stockWasRestore = false;
+    var didStats = false;   // stats adjust hua?
+    var statsWasRemove = false;
+    var statusWritten = false;
+
+    var prep = Promise.resolve();
+    if (st === 'cancelled') {
+      prep = restoreStockOnce(ord0).then(function (did) {
+        didStock = !!did;
+        stockWasRestore = true;
         if (did) patch.stockRestored = true;
+        return claimStatsRemove(ord0);
+      }).then(function (did) {
+        didStats = !!did;
+        statsWasRemove = true;
+        if (did) patch.statsRemoved = true;
       });
-    } else if (st === 'new' && prevSt === 'cancelled' && ord0 &&
-               ord0.stockDeducted === true && ord0.stockRestored === true) {
-      // Reopen par stock dobara kam karo; kam ho to reopen roko.
-      stockP = moveStock(ord0, -1).then(function () {
-        patch.stockRestored = false;
-        ord0.stockRestored = false;
+    } else if (st === 'new') {
+      // Cancelled se reopen: stock claim karke dobara kaato (double-deduct
+      // claim rokta hai). Delivered se reopen par stock pehle hi kata hua
+      // hai, claim nahi milega aur dobara nahi katega.
+      prep = claimStockDeduct(ord0).then(function (did) {
+        didStock = !!did;
+        stockWasRestore = false;
+        if (did) patch.stockRestored = false;
+        return claimStatsRestore(ord0);
+      }).then(function (did) {
+        didStats = !!did;
+        statsWasRemove = false;
+        if (did) patch.statsRemoved = false;
       });
     }
-    stockP.then(function () {
+
+    prep.then(function () {
       return App.DB.ref('orders/' + id).update(patch);
     }).then(function () {
+      statusWritten = true;
+      statusBusy[id] = false;
       var ord = findOrder(id);
       if (App.logAction) App.logAction('order-status', shortId(ord || { id: id }) + ' → ' + (STATUS_LABEL[st] || st));
       App.toast('Order → ' + (STATUS_LABEL[st] || st) + ' ✓', 'ok');
       closeModal();
     }).catch(function (e) {
-      App.toast(e && e.stockOut ? e.message + ' — status change nahi hua' : 'Update failed: ' + e.message, 'err');
+      statusBusy[id] = false;
+      if (statusWritten) return;
+      // Status nahi badla to pehle kiye gaye stock/stats move ultay karo,
+      // warna hisaab bigad jata tha.
+      rollbackStatsMove(ord0, didStats, statsWasRemove).then(function () {
+        return rollbackStockMove(ord0, didStock, stockWasRestore);
+      }).then(function () {
+        App.toast(e && e.stockOut ? e.message + ' — status change nahi hua' : 'Update failed: ' + (e && e.message ? e.message : 'try again'), 'err');
+      });
     });
   }
 
@@ -552,11 +808,17 @@
       // Everything on screen is now "seen", so the sidebar badge empties.
       if (App.markOrdersSeen) App.markOrdersSeen();
 
-      if (!openId) {
+      if (!openId && !deepLinkDone) {
         try {
           var want = new URLSearchParams(location.search).get('o');
-          if (want) openOrder(want);
-        } catch (e) {}
+          if (want && findOrder(want)) {
+            // Sirf ek dafa kholo; band karne ke baad dobara nahi.
+            deepLinkDone = true;
+            openOrder(want);
+          } else if (!want) {
+            deepLinkDone = true;
+          }
+        } catch (e) { deepLinkDone = true; }
       }
     });
   });

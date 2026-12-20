@@ -6,6 +6,7 @@
   var users = [];
   var query = '';
   var attached = false;
+  var loaded = false;
   var loadError = '';
 
   function esc(v) { return App.esc(v); }
@@ -34,9 +35,10 @@
   // Kuwait local numbers go through App.waLink so phones open the installed
   // WhatsApp app directly instead of the web "Open app" page.
   function waFor(phone) {
-    var n = String(phone || '').replace(/[^0-9]/g, '');
+    // 00965… bhi sahi bane — common.js ka normalizer (App.waLink bhi wohi
+    // use karta hai, do dafa lagna safe hai).
+    var n = App.waNum ? App.waNum(phone) : String(phone || '').replace(/[^0-9]/g, '');
     if (!n) return null;
-    if (n.length === 8) n = '965' + n; else if (n[0] === '0') n = '965' + n.slice(1);
     return App.waLink ? App.waLink(n, '') : 'https://wa.me/' + n;
   }
 
@@ -90,9 +92,11 @@
     });
 
     if (el('uCount')) {
-      el('uCount').textContent = total
-        ? total + ' registered user' + (total === 1 ? '' : 's')
-        : 'no users yet';
+      el('uCount').textContent = !loaded && !loadError
+        ? 'Loading users…'
+        : (total
+          ? total + ' registered user' + (total === 1 ? '' : 's')
+          : 'no users yet');
     }
     if (el('uShown')) {
       el('uShown').textContent = query ? (list.length + ' of ' + total + ' match') : '';
@@ -106,7 +110,13 @@
         esc(loadError) +
         '<div style="margin-top:14px"><button class="btn btn-ghost" type="button" id="uRetry">Retry</button></div></div>';
       var rb = el('uRetry');
-      if (rb) rb.addEventListener('click', function () { loadError = ''; attached = false; render(); attach(); });
+      if (rb) rb.addEventListener('click', function () { loadError = ''; loaded = false; attached = false; render(); attach(); });
+      return;
+    }
+
+    if (!loaded) {
+      box.innerHTML = '<div class="empty-box"><div class="big">👥</div><b>Loading users…</b>' +
+        'Waiting for the shop database.</div>';
       return;
     }
 
@@ -233,10 +243,12 @@
       var spent = 0, delivered = 0, active = 0;
       var prodMap = {};
       orders.forEach(function (o) {
-        var st = String(o.status || 'new');
-        spent += Number(o.total) || 0;
+        var st = App.orderStatus(o);
+        // Cancelled order ka paisa spent/products mein nahi gino.
+        if (st !== 'cancelled') spent += Number(o.total) || 0;
         if (st === 'delivered') delivered++;
         else if (st !== 'cancelled') active++;
+        if (st === 'cancelled') return;
         (o.items || []).forEach(function (it) {
           var key = String(it.productId || it.id || it.name || '');
           if (!key) return;
@@ -313,12 +325,14 @@
     attached = true;
     App.DB.ref('stats/users').on('value', function (s) {
       loadError = '';
+      loaded = true;
       users = snapshotToArray(s);
       render();
       // Opened = seen: the Users badge clears and only counts sign-ins that
       // happen after this page is closed again.
       if (App.markUsersSeen) App.markUsersSeen();
     }, function (err) {
+      loaded = true;
       loadError = (err && err.message) || 'The database refused this request.';
       render();
     });

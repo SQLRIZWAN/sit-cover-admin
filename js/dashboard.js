@@ -71,11 +71,14 @@
       };
     }
 
-    try {
-      document.getElementById('dashDate').textContent = new Date().toLocaleDateString('en-GB', {
-        timeZone: 'Asia/Kuwait', weekday: 'long', day: '2-digit', month: 'long', year: 'numeric'
-      });
-    } catch (e) {}
+    function paintDashDate() {
+      try {
+        document.getElementById('dashDate').textContent = new Date().toLocaleDateString('en-GB', {
+          timeZone: 'Asia/Kuwait', weekday: 'long', day: '2-digit', month: 'long', year: 'numeric'
+        });
+      } catch (e) {}
+    }
+    paintDashDate();
 
     DB.ref('stats/allTime').on('value', function (s) {
       var v = s.val() || {};
@@ -83,11 +86,27 @@
       document.getElementById('stRevenue').textContent = App.fmtKD(v.revenue);
     }, onErr('stats/allTime'));
 
-    DB.ref('stats/daily/' + App.todayKey()).on('value', function (s) {
-      var v = s.val() || {};
-      document.getElementById('stToday').textContent = num(v.orders);
-      document.getElementById('stTodayRev').textContent = App.fmtKD(v.revenue) + ' revenue today';
-    }, onErr('stats/daily'));
+    // Aaj ke stats: Kuwait midnight guzar jaye to naye din ke node par
+    // khud switch ho jao — pehle page khula rehne par kal ke number hi
+    // "today" dikhte rehte the.
+    var dailyKey = null;
+    var dailyRef = null;
+    function bindDaily() {
+      var key = App.todayKey();
+      if (key === dailyKey && dailyRef) return;
+      if (dailyRef) dailyRef.off('value');
+      dailyKey = key;
+      dailyRef = DB.ref('stats/daily/' + key);
+      dailyRef.on('value', function (s) {
+        if (key !== dailyKey) return; // purane din ka late jawab ignore
+        var v = s.val() || {};
+        document.getElementById('stToday').textContent = num(v.orders);
+        document.getElementById('stTodayRev').textContent = App.fmtKD(v.revenue) + ' revenue today';
+      }, onErr('stats/daily'));
+      paintDashDate();
+    }
+    bindDaily();
+    setInterval(bindDaily, 30000);
 
     DB.ref('stats/customers').on('value', function (s) {
       document.getElementById('stUsers').textContent = s.numChildren();
@@ -106,17 +125,30 @@
     }, onErr('stats/visitors'));
     setInterval(updateActive, 20000);
 
-    DB.ref('orders').orderByChild('status').equalTo('new').on('value', function (s) {
-      document.getElementById('stNew').textContent = s.numChildren();
-      var box = document.getElementById('newOrders');
-      var arr = snapshotToArray(s);
+    // New orders mein purane pending/awaiting status bhi gino — panel
+    // unhen 'new' hi samajhta hai, pehle dashboard unhen chhupa deta tha.
+    var newByStatus = {};
+    function paintNewOrders() {
+      var byId = {};
+      Object.keys(newByStatus).forEach(function (st) {
+        newByStatus[st].forEach(function (o) { byId[o.id] = o; });
+      });
+      var arr = Object.keys(byId).map(function (id) { return byId[id]; });
       arr.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
+      document.getElementById('stNew').textContent = arr.length;
+      var box = document.getElementById('newOrders');
       if (!arr.length) {
         box.innerHTML = emptyBox('✨', 'No new orders right now', 'New orders appear here instantly.');
         return;
       }
       box.innerHTML = listHTML(arr.map(function (o) { return orderCard(o, false); }).join(''));
-    }, onErr('orders/new'));
+    }
+    ['new', 'pending', 'awaiting'].forEach(function (st) {
+      DB.ref('orders').orderByChild('status').equalTo(st).on('value', function (s) {
+        newByStatus[st] = snapshotToArray(s);
+        paintNewOrders();
+      }, onErr('orders/new'));
+    });
 
     DB.ref('orders').orderByChild('createdAt').limitToLast(15).on('value', function (s) {
       var box = document.getElementById('recentOrders');

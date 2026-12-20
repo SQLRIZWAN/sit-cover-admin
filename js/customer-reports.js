@@ -41,9 +41,13 @@
       b.addEventListener('click', function () {
         var rid = b.getAttribute('data-id');
         if (!confirm('Mark this customer report as resolved?')) return;
+        b.disabled = true;
         App.DB.ref('reports/' + rid).update({ status: 'resolved' }).then(function () {
           if (App.logAction) App.logAction('report-resolve', 'Report ' + String(rid || '').slice(-8) + ' marked resolved');
           App.toast('Report marked resolved ✓', 'ok');
+        }).catch(function (e) {
+          b.disabled = false;
+          App.toast('Resolve nahi hua: ' + (e && e.message ? e.message : 'dobara try karo'), 'err');
         });
       });
     });
@@ -61,6 +65,11 @@
       var list = [];
       s.forEach(function (c) { var r = c.val() || {}; r.id = c.key; list.unshift(r); });
       render(list);
+    }, function (e) {
+      console.warn('customer reports', e);
+      box.innerHTML = '<div class="empty-box"><b>Reports load nahi hue</b>' +
+        App.esc((e && e.message) || 'Permission ya internet check karke page refresh karo.') + '</div>';
+      App.toast('Customer reports load nahi hue', 'err');
     });
   });
 })();

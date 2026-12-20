@@ -446,11 +446,22 @@
     return lines.join('\n');
   };
 
-  App.waLink = function (num, text) {
+  // WhatsApp number normalize: 00965… / +965… / 965… / 0XXXXXXXX (Kuwait
+  // local with trunk 0) / XXXXXXXX (8-digit local) — sab ek hi 965… banein.
+  // Pehle 00965 wala number 9650965… ban jata tha aur chat khulti hi nahi thi.
+  App.waNum = function (num) {
     var n = String(num || '').replace(/[^0-9]/g, '');
-    if (!n) return null;
+    if (!n) return '';
+    if (n.indexOf('00') === 0) n = n.slice(2); // international prefix
     if (n.length === 8) n = '965' + n;
-    if (n[0] === '0') n = '965' + n.slice(1);
+    else if (n.length === 9 && n[0] === '0') n = '965' + n.slice(1);
+    else if (n.length === 12 && n.indexOf('9650') === 0) n = '965' + n.slice(4);
+    return n;
+  };
+
+  App.waLink = function (num, text) {
+    var n = App.waNum(num);
+    if (!n) return null;
     var msg = encodeURIComponent(text || '');
     // Phones: custom scheme opens the installed app instantly. wa.me shows a
     // web "Open app" interstitial in Chrome even when WhatsApp is installed.
@@ -617,6 +628,7 @@
     users: 'Users',
     reports: 'Reports',
     'customer-reports': 'Customer Reports',
+    'admin-logs': 'Admin Log',
     categories: 'Categories',
     settings: 'Settings',
     'products-all': 'Products'
@@ -717,8 +729,22 @@
     if (lo) lo.addEventListener('click', function () {
       try { App.logAction('logout', 'Signed out of admin panel'); } catch (e) {}
       try { sessionStorage.removeItem('admLogged'); } catch (e) {}
-      firebase.auth().signOut().then(function () {
+      lo.disabled = true;
+      var signOutP;
+      try {
+        signOutP = firebase.auth().signOut();
+      } catch (e) {
+        lo.disabled = false;
+        App.toast('Logout nahi hua: ' + (e && e.message ? e.message : 'dobara try karo'), 'err');
+        return;
+      }
+      signOutP.then(function () {
         location.href = 'login.html';
+      }).catch(function (e) {
+        // Sign-out fail ho to login page par mat bhejo — session abhi zinda
+        // hai, wahan se panel wapas khul jayega (loop). Error dikhao.
+        lo.disabled = false;
+        App.toast('Logout nahi hua: ' + (e && e.message ? e.message : 'internet check karke dobara try karo'), 'err');
       });
     });
 
@@ -929,15 +955,26 @@
 
     // Nav badges are "unseen only": a badge clears itself the moment you open
     // the matching page, so a red pill never sits there forever.
-    DB.ref('orders').orderByChild('status').equalTo('new').on('value', function (s) {
-      var ts = [];
-      s.forEach(function (ch) {
-        var v = ch.val() || {};
-        ts.push(Number(v.createdAt) || 0);
-      });
-      navData.newOrders = ts;
-      paintNavBadges();
-    }, function (e) { console.warn('orders badge', e); });
+    // 'new' ke saath purane pending/awaiting status bhi new hi hain
+    // (App.orderStatus unhen 'new' banata hai) — badge teeno gine, id se
+    // dedupe karke taake ek order do dafa na gina jaye.
+    var badgeByStatus = {};
+    ['new', 'pending', 'awaiting'].forEach(function (st) {
+      DB.ref('orders').orderByChild('status').equalTo(st).on('value', function (s) {
+        var byId = {};
+        s.forEach(function (ch) {
+          var v = ch.val() || {};
+          byId[ch.key] = Number(v.createdAt) || 0;
+        });
+        badgeByStatus[st] = byId;
+        var merged = {};
+        Object.keys(badgeByStatus).forEach(function (k) {
+          Object.keys(badgeByStatus[k]).forEach(function (id) { merged[id] = badgeByStatus[k][id]; });
+        });
+        navData.newOrders = Object.keys(merged).map(function (id) { return merged[id]; });
+        paintNavBadges();
+      }, function (e) { console.warn('orders badge', e); });
+    });
 
     // Registered website users (Google sign-ins) — badge counts sign-ins that
     // happened after the last time the Users page was opened.
